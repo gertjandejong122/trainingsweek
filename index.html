@@ -275,7 +275,7 @@ textarea{min-height:80px;resize:vertical}
     <div class="row">
       <label>Start drempelfase<input type="date" id="sDrempel"></label>
       <label>Start snelheidsfase<input type="date" id="sSnelheid"></label>
-      <label>Knie-protocol tot (leeg = uit)<input type="date" id="sKnee"></label>
+      <label>Aangepaste kracht tot (leeg = uit)<input type="date" id="sKnee"></label>
       <label>FTP-test op (donderdag, leeg = geen)<input type="date" id="sFtpTest"></label>
     </div>
     <div class="hint">Het marathonblok start automatisch 16 weken voor je hoofddoel. De laatste 2 weken zijn taper. Tot het marathonblok loopt het schema in blokken van 4 weken (3 opbouw + 1 herstel).</div>
@@ -309,6 +309,7 @@ textarea{min-height:80px;resize:vertical}
   </div>
 </div></dialog>
 
+<script src="app/public/schema.js?v=2026-11-30"></script>
 <script>
 const LS_LOGS = 'tw_logs', LS_SET = 'tw_settings', LS_LIFTS = 'tw_lifts', LS_MOVES = 'tw_moves', LS_SWAPS = 'tw_swaps';
 const SPORT = {
@@ -326,143 +327,31 @@ const PHASE = {
   race: { l: 'Raceweek', c: '#f5c542', d: 'Fris aan de start. Slaap, koolhydraten, niks nieuws proberen.' },
   herstel: { l: 'Herstel', c: '#9aa1b2', d: 'Na de marathon: 2–3 weken alleen rustig bewegen.' }
 };
-const DAYS = ['Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag', 'Zondag'];
+const { DAYS, monday, addDays, ymd, parseYmd, weeksBetween, weekday, isoWeek } = Schemalogica;
 const FEEL = ['', '😫', '😕', '😐', '🙂', '😄'];
 const STATUS = { done: '✓ gedaan', partial: '◐ deels', skipped: '✕ overgeslagen' };
-const DEFAULT_RACES = [
-  { id: 'zvh', name: 'Zevenheuvelenloop', date: '2026-11-15', km: 15, target: '~56:00' },
-  { id: 'hm1', name: 'Halve marathon (bv. CPC Den Haag)', date: '2027-03-14', km: 21.1, target: '< 1:22' },
-  { id: 'k10', name: '10 km PR-poging', date: '2027-05-16', km: 10, target: '< 36:30' },
-  { id: 'hm2', name: 'Halve marathon (generale repetitie)', date: '2027-08-15', km: 21.1, target: '< 1:21' },
-  { id: 'ber', name: 'Berlijn Marathon', date: '2027-09-26', km: 42.2, target: '2:50–2:55', main: true }
-];
-
-const DEFAULT_EXERCISES = [
-  { id: 'sp', name: 'Shoulder press', type: 'kg', active: true },
-  { id: 'bp', name: 'Bench press', type: 'kg', active: true },
-  { id: 'lr', name: 'Lateral raise', type: 'kg', active: true },
-  { id: 'pu', name: 'Pull-ups', type: 'reps', active: true },
-  { id: 'dip', name: 'Tricep dips', type: 'reps', active: true },
-  { id: 'bss', name: 'Bulgarian split squat', type: 'kg', active: true },
-  { id: 'rdl', name: 'Romanian deadlift', type: 'kg', active: true },
-  { id: 'calf', name: 'Eenbenige kuitheffing', type: 'kg', active: true },
-  { id: 'rlunge', name: 'Reverse lunge', type: 'kg', active: true },
-  { id: 'ht', name: 'Hip thrust', type: 'kg', active: true },
-  { id: 'slgb', name: 'Eenbenige glute bridge rechts', type: 'reps', active: true }
-];
-const EXERCISES_VERSION = 9;
-const NEW_EXERCISES = { 2: ['bss', 'rdl', 'calf'], 3: ['rlunge'], 4: [], 5: [], 6: [], 7: ['ht', 'slgb'], 8: [], 9: [] };
-// Nieuwe standaardoefeningen toevoegen aan een bestaande lijst, zonder eigen aanpassingen te overschrijven
+// Persoonlijke gegevens (tempo's, krachtoefeningen, bijsturingen) komen uit schemaprofiel.json in de Gist
+const LS_PROFIEL = 'tw_profiel';
+let profiel = null;
+try { profiel = JSON.parse(localStorage.getItem(LS_PROFIEL)) } catch { }
+// Nieuw apparaat: standaardwaarden zonder savedAt, zodat de instellingen uit de Gist winnen
 function migrateSettings() {
-  // Nieuw apparaat: standaardwaarden zonder savedAt, zodat de instellingen uit de Gist winnen
-  if (!settings.exercises) { settings.exercises = DEFAULT_EXERCISES; settings.exV = EXERCISES_VERSION; return }
-  const from = settings.exV || 1;
-  if (from >= EXERCISES_VERSION) return;
-  const have = new Set(settings.exercises.map(e => e.id));
-  const add = Object.entries(NEW_EXERCISES).filter(([v]) => +v > from).flatMap(([, ids]) => ids); // eerder verwijderde oefeningen niet terugzetten
-  settings.exercises = [...settings.exercises, ...DEFAULT_EXERCISES.filter(e => add.includes(e.id) && !have.has(e.id))];
-  // v3: knie-protocol (verschuif-gevoel rechterknie bij Bulgarian split squat, 21-10-2026)
-  if (from < 3 && settings.kneeUntil === undefined) settings.kneeUntil = '2026-11-16';
-  // v4: FTP-test na analyse Garmin-historie (TSS wijst op FTP ~277 W, dashboard staat op 310 W)
-  if (from < 4 && settings.ftpTestDate === undefined) settings.ftpTestDate = '2026-10-29';
-  // v5: thuiswerkdagen (datum → true), aan/uit te zetten in de weekweergave
-  if (from < 5 && settings.homeDates === undefined) settings.homeDates = { '2026-10-26': true, '2026-10-29': true };
-  // v6: herstelrit van 25-10-2026 werd een loop op de loopband (slecht weer)
-  if (from < 6 && !swaps['2026-10-25|zo-rit']) swaps['2026-10-25|zo-rit'] = { sport: 'run', saved: new Date().toISOString() };
-  // v8: ziek op 02-11-2026 (flinke keelpijn sinds 01-11)
-  if (from < 8 && settings.sickDates === undefined) settings.sickDates = { '2026-11-02': true };
-  // v9 (23-11-2026): herstart na ziekte/verbouwing. Blokstart 16-11 (lange duurloop herstart op 16 km i.p.v. 18),
-  // knieprotocol t/m week van 30-11 (geen kracht gedaan sinds 28-10, glute bridge-doel niet gehaald), FTP-test is afgeblazen.
-  if (from < 9) {
-    if (!settings.blockStart || settings.blockStart < '2026-11-16') settings.blockStart = '2026-11-16';
-    if (!settings.kneeUntil || settings.kneeUntil < '2026-12-07') settings.kneeUntil = '2026-12-07';
-    settings.ftpTestDate = '';
-  }
-  settings.exV = EXERCISES_VERSION;
-  settings.savedAt = new Date().toISOString();
+  if (profiel && !(settings.exercises || []).length) { settings.exercises = profiel.oefeningen; settings.exV = profiel.oefeningenVersie }
+  settings.exercises = settings.exercises || [];
 }
-
-// Looptempo's op basis van 4 mijl in 22:50 (VDOT ≈ 57), M-tempo iets conservatiever
-// Rustig en herstel iets langzamer na Garmin-analyse (22-10-2026): rustige lopen zaten op 4:30–4:45/km bij HS ~155
-const P = { easy: '4:45–5:15/km', rec: '5:10–5:30/km', m: '4:05–4:15/km', hm: '3:50–3:55/km', t: '3:42–3:48/km', i: '3:24–3:30/km', r: '3:15/km (78 s per 400 m)', strides: '~3:10/km' };
-const PACE = { I: ['I-tempo', P.i], T: ['T-tempo', P.t], R: ['R-tempo', P.r], M: ['M-tempo', P.m] };
-
-// Blokken voor Garmin-workouts (veld `blokken`, alleen gebruikt door de app). Alles in seconden, zodat het ook op de loopband werkt.
-// Doel: { tempo: [s/km snel, s/km langzaam] } bij lopen, { vermogen: [% FTP laag, % FTP hoog] } bij fietsen.
-function paceRange(p) {
-  const m = String(p).match(/(\d):(\d{2})(?:[–-](\d):(\d{2}))?\/km/);
-  const a = +m[1] * 60 + +m[2], b = m[3] ? +m[3] * 60 + +m[4] : a;
-  return a === b ? [a - 3, a + 3] : [Math.min(a, b), Math.max(a, b)];
-}
-const secKm = (km, p) => { const [a, b] = paceRange(p); return Math.round(km * (a + b) / 2) };
-const stap = (type, s, doel) => doel ? { type, s, doel } : { type, s };
-const doelTempo = p => ({ tempo: paceRange(p) });
-const doelWatt = (lo, hi) => ({ vermogen: [lo, hi] });
-// '2:30 dribbelen', '90 s dribbelen', '2 min dribbelen', '400 m dribbelen' -> seconden
-function restSec(t) {
-  let m;
-  if ((m = String(t).match(/^(\d+):(\d{2})/))) return +m[1] * 60 + +m[2];
-  if ((m = String(t).match(/^(\d+) s/))) return +m[1];
-  if ((m = String(t).match(/^(\d+) min/))) return +m[1] * 60;
-  if ((m = String(t).match(/^(\d+) m /))) return secKm(+m[1] / 1000, P.easy);
-  throw new Error('Onbekende rust: ' + t);
-}
-// Loopintervallen: inlopen, n × (werk, rust), uitlopen. set = '5 × 1000 m' of '4 × 2 km'
-function loopBlokken(set, key, rest) {
-  const [n, len, unit] = set.match(/(\d+) × ([\d.]+) (k?m)/).slice(1);
-  const km = +len / (unit === 'm' ? 1000 : 1);
-  return [stap('warm', 900, doelTempo(P.easy)),
-    { herhaal: +n, stappen: [stap('werk', secKm(km, PACE[key][1]), doelTempo(PACE[key][1])), stap('rust', restSec(rest), doelTempo(RUST_LOOP))] },
-    stap('koel', 600, doelTempo(P.easy))];
-}
-// Fietsblokken: inrijden, n × (werk, rust), uitrijden tot de totale duur (minstens 5 min)
-function fietsBlokken(set, lo, hi, restMin, totMin) {
-  const [n, len] = set.match(/(\d+) × (\d+) min/).slice(1).map(Number);
-  const koel = Math.max(300, totMin * 60 - 900 - n * (len + restMin) * 60);
-  return [stap('warm', 900, doelWatt(60, 75)),
-    { herhaal: n, stappen: [stap('werk', len * 60, doelWatt(lo, hi)), stap('rust', restMin * 60, doelWatt(40, 55))] },
-    stap('koel', koel, doelWatt(55, 70))];
-}
-// Lange duurloop: segmenten [km, tempo]; km null = de rest. tempo 'e' = rustig, anders een tempotekst uit P
-function langBlokken(totKm, segs) {
-  const vast = segs.reduce((t, [k]) => t + (k || 0), 0);
-  return segs.map(([k, t]) => {
-    const km = k ?? Math.round((totKm - vast) * 10) / 10, p = t === 'e' ? P.easy : t;
-    return stap(t === 'e' ? 'duur' : 'werk', secKm(km, p), doelTempo(p));
-  });
-}
-const E = 'e';
-const RUST_LOOP = '5:30–6:30/km'; // dribbelrust bij loopintervallen: niet sneller dan 5:30
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 
-function monday(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x }
-function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x }
-function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
-function parseYmd(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d) }
-function weeksBetween(a, b) { return Math.round((b - a) / (7 * 864e5)) }
-function weekday(s) { return (parseYmd(s).getDay() + 6) % 7 }
-function isoWeek(d) {
-  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
-  return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
-}
 function fmtMin(m) { m = Math.round(m); return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') }
-const runDur = km => Math.round(km * 4.8);
-const COMMUTE_KM = 40;
-const bikeSpeed = () => +settings.bikeSpeed || 30;
-const rideDur = km => Math.round(km / bikeSpeed() * 60);
-const rideKm = min => Math.round(min / 60 * bikeSpeed());
-
 let logs = load(LS_LOGS, {});
 let lifts = load(LS_LIFTS, {});
 let moves = load(LS_MOVES, {}); // 'oorspronkelijkeDatum|sessieId' → { to, saved }
 let swaps = load(LS_SWAPS, {}); // 'oorspronkelijkeDatum|sessieId' → { sport: 'run' | 'bike' | null, saved }
 let settings = load(LS_SET, {});
 if (!settings.blockStart) settings.blockStart = ymd(monday(new Date()));
-if (!settings.races) settings.races = DEFAULT_RACES;
+if (!(settings.races || []).length) settings.races = profiel ? profiel.wedstrijden : [];
 if (!settings.drempelStart) settings.drempelStart = '2027-02-15';
 if (!settings.snelheidStart) settings.snelheidStart = '2027-03-15';
 migrateSettings();
@@ -490,7 +379,7 @@ async function gh(path, opts = {}) {
   return r.json();
 }
 // Versie van dit dashboardbestand. Ophogen bij elke wijziging, zodat andere apparaten zien dat ze moeten bijwerken.
-const APP_VERSION = '2026-11-30a';
+const APP_VERSION = '2026-11-30b';
 const KNOWN_KEYS = ['app', 'version', 'appVersion', 'settings', 'logs', 'lifts', 'moves', 'swaps'];
 let remoteExtra = {}, remoteVersion = '';
 // Onderdelen die een nieuwere versie toevoegde, blijven behouden bij het terugschrijven
@@ -505,6 +394,7 @@ let agendaTimes = load(LS_TIMES, {}); // { updated, times: { 'YYYY-MM-DD|sessieI
 // Aanpassingen van de coach (schema_aanpassen.sh schrijft coachaanpassingen.json); het dashboard leest ze alleen
 const ADJ_FILE = 'coachaanpassingen.json', LS_ADJ = 'tw_aanpassingen';
 let adjustments = load(LS_ADJ, {}); // { v, items: { 'oorspronkelijkeDatum|sessieId': { sport, sportSaved, voor, duur, km, titel, samenvatting, details[], vervallen, naar, naarSaved, reden, saved } } }
+const PROFIEL_FILE = 'schemaprofiel.json';
 const fileText = async f => f.truncated ? (await fetch(f.raw_url, { cache: 'no-store' })).text() : f.content;
 async function readGist() {
   const files = (await gh('/gists/' + gist.id)).files;
@@ -519,6 +409,16 @@ async function readGist() {
       const t = JSON.parse(await fileText(files[TIMES_FILE]));
       if (JSON.stringify(t.times) !== JSON.stringify(agendaTimes.times)) { agendaTimes = t; localStorage.setItem(LS_TIMES, JSON.stringify(agendaTimes)); render() }
     } catch (e) { console.error('agendatijden onleesbaar', e) }
+  }
+  if (files[PROFIEL_FILE]) {
+    try {
+      const p = JSON.parse(await fileText(files[PROFIEL_FILE]));
+      if (JSON.stringify(p) !== JSON.stringify(profiel)) {
+        profiel = p; localStorage.setItem(LS_PROFIEL, JSON.stringify(profiel));
+        if (!(settings.races || []).length) settings.races = p.wedstrijden;
+        migrateSettings(); render();
+      }
+    } catch (e) { console.error('schemaprofiel onleesbaar', e) }
   }
   // Bestand ontbreekt = geen aanpassingen; onleesbaar = vorige versie houden
   try {
@@ -591,6 +491,8 @@ function mergeData(data) {
     settings = { ...settings, ...data.settings, exV: data.settings.exV };
     migrateSettings();
   }
+  // Een nieuw apparaat met lege lijsten mag die uit de Gist nooit overschrijven
+  for (const k of ['races', 'exercises']) if (!(settings[k] || []).length && data.settings && (data.settings[k] || []).length) settings[k] = data.settings[k];
 }
 function renderStorage() {
   const time = lastSync ? lastSync.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '';
@@ -608,581 +510,8 @@ function renderStorage() {
   $('#sGistConnected').hidden = !gist.id;
   $('#sVersion').textContent = `Versie dashboard: ${APP_VERSION}`;
 }
-function watts(lo, hi) { const f = +settings.ftp; return f ? ` (${Math.round(f * lo / 100)}–${Math.round(f * hi / 100)} W)` : '' }
-function mainRace() { return settings.races.find(r => r.main) || settings.races[settings.races.length - 1] }
-
-// Bepaalt fase, blokweek en wedstrijden voor de week die op `mon` begint
-function context(mon) {
-  const m = mainRace();
-  const wtr = m ? weeksBetween(mon, monday(parseYmd(m.date))) : 99;
-  let phase;
-  if (wtr < 0) phase = 'herstel';
-  else if (wtr === 0) phase = 'race';
-  else if (wtr <= 2) phase = 'taper';
-  else if (wtr <= 15) phase = 'marathon';
-  else if (mon < parseYmd(settings.drempelStart)) phase = 'basis';
-  else if (mon < parseYmd(settings.snelheidStart)) phase = 'drempel';
-  else phase = 'snelheid';
-  const sinceStart = weeksBetween(parseYmd(settings.blockStart), mon);
-  const bw = phase === 'marathon' ? (15 - wtr) % 4 + 1 : ((sinceStart % 4) + 4) % 4 + 1;
-  const races = settings.races.filter(r => +monday(parseYmd(r.date)) === +mon);
-  const prevMon = addDays(mon, -7);
-  const postRace = settings.races.some(r => !r.main && r.km >= 15 && +monday(parseYmd(r.date)) === +prevMon);
-  const tuneup = races.find(r => !r.main);
-  const deload = bw === 4 && ['basis', 'drempel', 'snelheid', 'marathon'].includes(phase);
-  const knee = !!settings.kneeUntil && ymd(mon) < settings.kneeUntil;
-  return { mon, phase, bw, wtr, races, tuneup, postRace, deload, knee, cycle: Math.max(0, Math.floor(sinceStart / 4)) };
-}
-
-function mobility(id, title = 'Mobiliteit', dur = 10) {
-  return { id, sport: 'mobility', title, dur, summary: 'Heupen, hamstrings, kuiten + bilspieren',
-    details: [GLUTE_CUE_SHORT, 'Couch stretch 2 × 45 s per kant.', '90/90 heupen 2 × 8.', 'Kuitstretch tegen de muur 2 × 45 s, met gestrekte en gebogen knie.', 'Thoracale rotatie 2 × 8 per kant.', dur > 10 ? 'Foamrollen: kuiten, quads en bilspieren, 1 min per spiergroep.' : null].filter(Boolean) };
-}
-function commute(id, title, easy, extra = []) {
-  const [lo, hi, z] = easy ? [55, 70, 'Z1–Z2'] : [65, 75, 'Z2'];
-  return { id, sport: 'bike', title, km: COMMUTE_KM, dur: rideDur(COMMUTE_KM), summary: `${COMMUTE_KM} km · ${z} ${lo}–${hi}% FTP${watts(lo, hi)}`,
-    details: ['Eerste 10 min rustig inrijden.', 'Cadans 85–95 rpm.', 'Echt in de zone blijven: dit is aerobe basis, geen race.', 'Wind tegen? Accepteer een lagere snelheid, geen hogere watts.', ...extra] };
-}
-// Thuiswerkdag: geen woon-werk maar één losse rit. Zelfde id als de terugrit, zodat logs en adviezen blijven kloppen.
-const isHome = date => !!(settings.homeDates || {})[date];
-function homeRide(id, title, dur, easy, extra = []) {
-  const [lo, hi, z] = easy ? [55, 70, 'Z1–Z2'] : [60, 75, 'Z2'];
-  return { id, sport: 'bike', title, km: rideKm(dur), dur, summary: `${dur} min (~${rideKm(dur)} km) · ${z} ${lo}–${hi}% FTP${watts(lo, hi)}`,
-    details: ['Thuiswerkdag: één losse rit voor of na het werk, of in de lunchpauze.', 'Cadans 85–95 rpm.', 'Echt in de zone blijven: dit is aerobe basis, geen race.', ...extra] };
-}
-// Geschatte afstand voor het vooringevulde feedbackveld (afgerond op 0,5 km)
-const halfKm = x => Math.round(x * 2) / 2;
-const EASY_MIN_PER_KM = 5.0, REC_MIN_PER_KM = 5.33;
-function easyRun(id, title, dur, opts = {}) {
-  return { id, sport: 'run', title, dur, optional: opts.optional,
-    km: halfKm(dur / (opts.pace === P.rec ? REC_MIN_PER_KM : EASY_MIN_PER_KM)),
-    summary: `${dur} min @ ${opts.pace || P.easy}${opts.strides ? ' + 6 × 20 s strides' : ''}`,
-    details: [`${dur} min @ ${opts.pace || P.easy}, op gesprekstempo. Hartslag liefst onder ~145, het tempo is daaraan ondergeschikt.`, opts.strides ? `Daarna 6 × 20 s strides @ ${P.strides}, met volledig herstel.` : null, ...(opts.extra || [])].filter(Boolean) };
-}
-
-const PROGRESSIE = 'Progressie: haal je bij alle sets de bovenkant van de herhalingsrange, ga dan de volgende keer 1–2 kg zwaarder. Zit je op het zwaarste dumbbellgewicht? Maak het zwaarder met 3 s zakken of 1 s pauze onderin.';
-
-// Knie-protocol: tijdelijk knievriendelijke varianten + stabiliteitsblok voor heup en knie
-// Rechter bilspier zwak (25-10-2026): eenbenige glute bridge rechts haalt 2 × 12, maar de hamstring net boven de knie neemt het over
-const GLUTE_CUE = 'Techniek glute bridge: voeten dichter bij je billen, ribben omlaag en bekken licht kantelen, dan éérst de bil aanspannen en daarna omhoog. Duw door je hele voet, niet alleen de hak. Voel je hem achter net boven je knie? Dan nemen je hamstrings het over: voeten nog iets dichterbij en minder hoog komen.';
-const GLUTE_CUE_SHORT = 'Bilspieren activeren: eenbenige glute bridge 2 × 30 s vasthouden per been, rechts eerst. Voeten dicht bij je billen, je moet het in je bil voelen, niet achter je knie.';
-const KNEE_PREHAB = 'Knie-stabiliteit en bilspieren (8–10 min, vóór de benen). Bij elke eenbenige oefening begint rechts, en links doet evenveel herhalingen: eenbenige glute bridge 3 × 10–12 per been, 2 s vasthouden boven (log rechts als "Eenbenige glute bridge rechts") · zijlig heupabductie 2 × 15 per been (langzaam, teen iets omlaag) · lateral step-down van een traptrede 2 × 8 per been, 3 s zakken, knie boven je 2e teen · wall sit 2 × 45 s. ' + GLUTE_CUE;
-const hipThrust = sets => `Hip thrust: ${sets} × 8–12, schouders op de bank, DB 30 kg (of KB 24 kg) op je heupen met een handdoek ertussen. 2 s vasthouden boven, kin op je borst. Dé oefening voor je bilspieren en knievriendelijk. Haal je alle sets met 12 herhalingen? Dan zwaarder of 3 s zakken.`;
-const KNEE_CHECK = 'Knie-check: is het verschuif-gevoel er na 3–4 weken nog, of krijg je pijn, zwelling of het gevoel dat de knie wegzakt? Laat hem dan nakijken door een sportfysio.';
-const kneeLunge = sets => `Reverse lunge (tijdelijk in plaats van de Bulgarian split squat): ${sets} × 8 per been, 2 × 16–20 kg, 3 s zakken. Romp licht voorover, voorste knie boven je 2e teen. Zak alleen zo diep als zonder verschuif-gevoel gaat.`;
-
-// Full body, nadruk onderlijf: zware benen op de harde dinsdag, zodat woensdag herstel is.
-// Modes: 'zwaar' (opbouw), 'onderhoud' (marathonblok), 'licht' (laatste 8 weken / taper).
-function strengthA(sets, mode, knee) {
-  if (mode !== 'zwaar') {
-    const light = mode === 'licht';
-    return {
-      id: 'krachtA', sport: 'strength', legs: 'heavy', dur: light ? 25 : 35,
-      title: `Kracht · full body ${mode}`,
-      summary: `${sets} sets · benen zwaar maar weinig, bovenlijf kort`,
-      details: [
-        'Warming-up 5 min: 10 lichte goblet squats, 10 hip hinges, 10 lunges.',
-        knee ? KNEE_PREHAB : null,
-        `Plyometrie: pogo jumps ${light ? 2 : 3} × 15${light ? '' : ', box jumps 2 × 5'}. Kort en snappy.`,
-        knee ? kneeLunge(sets) : `Bulgarian split squat: ${sets} × ${light ? 6 : 5} per been, ${light ? '2 × 16–20 kg' : 'zwaar, 2 × 25–30 kg'}.`,
-        `Romanian deadlift: ${sets} × 6, ${light ? '2 × 20 kg' : '2 × 30 kg'}.`,
-        light ? null : hipThrust(sets),
-        `Eenbenige kuitheffing: ${sets} × 12 per been met DB, de helft met gebogen knie.`,
-        `Pull-ups: ${sets} × max − 2.`,
-        `Bench press óf shoulder press (wissel per week): ${sets} × 8.`,
-        'Side plank: 2 × 30 s per kant.',
-        light ? 'Licht: ongeveer 60% van je normale gewicht. Alleen techniek en prikkel, geen spierpijn.'
-          : 'Onderhoud: zelfde gewicht als eind basisfase, minder sets. Doel is kracht vasthouden, niet opbouwen (RIR 2–3).',
-        knee ? KNEE_CHECK : null
-      ].filter(Boolean)
-    };
-  }
-  return {
-    id: 'krachtA', sport: 'strength', legs: 'heavy', dur: sets === 2 ? 40 : 55,
-    title: 'Kracht A · nadruk onderlijf',
-    summary: `${sets} sets · ${knee ? 'knie-stabiliteit + ' : ''}plyometrie + zware benen + pull-ups`,
-    details: [
-      'Warming-up 5 min: 10 lichte goblet squats, 10 hip hinges, 10 lunges, 20 s plank.',
-      knee ? KNEE_PREHAB : null,
-      `Plyometrie (eerst, nu je nog fris bent): pogo jumps ${sets} × 15, box jumps op kniehoogte ${sets} × 5 (stap naar beneden), ${knee ? 'geen eenbenige hops zolang het knie-protocol loopt' : 'eenbenige hops 2 × 10 per been'}. Volledig herstel, maximale veerkracht.`,
-      knee ? kneeLunge(sets) : `Bulgarian split squat: ${sets} × 6–8 per been, 2 × 25–30 kg, 2 min rust.`,
-      `Romanian deadlift: ${sets} × 6–8, 2 × 30 kg, 3 s zakken.`,
-      hipThrust(sets),
-      `Eenbenige kuitheffing: ${sets} × 10–12 per been met DB 30 kg, de helft met gebogen knie (soleus).`,
-      `Pull-ups: ${sets} × max − 2 (stop 2 herhalingen voor falen).`,
-      `Copenhagen plank: ${sets} × 20 s per kant.`,
-      `Dead bug: ${sets} × 10 per kant.`,
-      'Benen: houd 1–2 herhalingen over (RIR 1–2). Doe dit direct na de looptraining of minstens 6 uur later.',
-      PROGRESSIE,
-      knee ? KNEE_CHECK : null
-    ].filter(Boolean)
-  };
-}
-// Full body, nadruk bovenlijf. Benen licht en explosief: zaterdag is de lange duurloop.
-function strengthB(sets, knee) {
-  return {
-    id: 'krachtB', sport: 'strength', legs: 'light', title: 'Kracht B · nadruk bovenlijf', dur: sets === 2 ? 35 : 45,
-    summary: `${sets} sets · press, pull-ups, dips + lichte benen`,
-    details: [
-      'Warming-up 5 min: halo met KB 16 kg, armcirkels, 10 lichte swings, 5 push-ups.',
-      `KB swing: ${sets === 2 ? 3 : 4} × 12, 24 kg. Explosief vanuit de heup, geen vermoeidheid.`,
-      `Bench press (dumbbells): ${sets} × 6–10, 2 × 25–30 kg, 2 min rust.`,
-      `Pull-ups: ${sets} × zoveel mogelijk met strakke techniek, 2–3 min rust. Dit is je meetmoment voor max pull-ups.`,
-      `Shoulder press (dumbbells): ${sets} × 6–10, 2 × 16–20 kg.`,
-      `Eenarmig roeien: ${sets} × 10 per arm, DB 30 kg (balans met al het drukken).`,
-      `Tricep dips: ${sets} × max − 2.`,
-      `Lateral raise: ${sets - 1} × 12–15, licht (6–10 kg), gecontroleerd.`,
-      `Eenbenige hip thrust (schouders op de bank, zonder gewicht): ${sets} × 8–10 per been, 2 s vasthouden boven. Rechts eerst, links doet evenveel. Gaat rechts 3 × 10 strak? Leg dan een DB van 10–16 kg op je heup.`,
-      knee ? 'Knie-stabiliteit (in plaats van step-ups): zijlig heupabductie 2 × 15 · lateral step-down 2 × 8 per been, 3 s zakken.'
-        : 'Step-up (kniehoogte): 2 × 8 per been, licht en snel omhoog. Geen spierpijn voor zaterdag.',
-      'Side plank: 2 × 30 s per kant.',
-      PROGRESSIE
-    ]
-  };
-}
-
-// Vanaf 26-10-2026: 4 korte sessies van 20–25 min in plaats van 2 lange (voorkeur user: gewend aan korte KB-workouts).
-// Supersets houden het kort. Zware benen op de harde dinsdag, lichte benen + bilspieren op vrijdag, bovenlijf op ma en do.
-const STRENGTH4_FROM = '2026-10-26';
-// Modes: 'zwaar' (opbouw), 'onderhoud' (marathonblok), 'licht' (laatste 8 weken / taper)
-function legsSession(sets, mode, knee) {
-  const heavy = mode === 'zwaar', light = mode === 'licht';
-  const lunge = knee ? 'reverse lunge 8 per been, 2 × 16–20 kg, 3 s zakken (tijdelijk in plaats van de Bulgarian split squat; zak alleen zo diep als zonder verschuif-gevoel gaat)'
-    : `Bulgarian split squat ${light ? 6 : '6–8'} per been, ${light ? '2 × 16–20 kg' : '2 × 25–30 kg'}`;
-  return { id: 'krachtA', sport: 'strength', legs: 'heavy', dur: heavy && sets === 3 ? 25 : 20,
-    title: `Kracht · benen${heavy ? '' : ' ' + mode}`,
-    summary: `${sets} rondes · ${heavy ? 'plyometrie + ' : ''}lunge + hip thrust, RDL + kuit`,
-    details: [
-      'Warming-up 3 min: 10 goblet squats met KB 16 kg, 10 hip hinges, eenbenige glute bridge 10 per been (rechts eerst).',
-      heavy ? `Plyometrie: pogo jumps ${sets} × 15, box jumps op kniehoogte ${sets} × 5 (stap naar beneden)${knee ? '. Geen eenbenige hops zolang het knie-protocol loopt' : ', eenbenige hops 2 × 10 per been'}.` : 'Plyometrie: pogo jumps 2 × 15. Kort en snappy.',
-      `Superset 1, ${sets} rondes: ${lunge} + hip thrust ${light ? 10 : '8–12'} met ${light ? 'DB 20 kg' : 'DB 30 kg (of KB 24 kg)'} op je heupen, 2 s vasthouden boven. 60–90 s rust na elke ronde.`,
-      `Superset 2, ${sets} rondes: Romanian deadlift ${light ? '6, 2 × 20 kg' : '6–8, 2 × 30 kg, 3 s zakken'} + eenbenige kuitheffing 10–12 per been met DB, de helft met gebogen knie (soleus). 60–90 s rust.`,
-      heavy ? 'Houd 1–2 herhalingen over (RIR 1–2). Doe dit direct na de looptraining of minstens 6 uur later.'
-        : light ? 'Licht: ongeveer 60% van je normale gewicht. Alleen prikkel, geen spierpijn.' : 'Onderhoud: zelfde gewicht als eind basisfase, minder rondes (RIR 2–3).',
-      heavy ? PROGRESSIE : null,
-      knee ? KNEE_CHECK : null
-    ].filter(Boolean) };
-}
-function upperPush(sets) {
-  return { id: 'kr-ma', sport: 'strength', dur: 20, title: 'Kracht · bovenlijf duwen + trekken', summary: `${sets} rondes · bench + pull-ups, roeien + push-ups`,
-    details: [
-      'Warming-up 3 min: halo met KB 16 kg, armcirkels, 5 push-ups.',
-      `Superset 1, ${sets} rondes: bench press (dumbbells) 6–10, 2 × 25–30 kg + pull-ups max − 2. 90 s rust na elke ronde.`,
-      `Superset 2, ${sets} rondes: eenarmig roeien 10 per arm, DB 30 kg + push-ups max − 3. 60 s rust.`,
-      PROGRESSIE] };
-}
-function upperCore(sets) {
-  return { id: 'kr-do', sport: 'strength', dur: 20, title: 'Kracht · schouders, armen + core', summary: `${sets} rondes · pull-ups (meetmoment), dips, press + core`,
-    details: [
-      'Warming-up 3 min: halo met KB 16 kg, armcirkels, 5 push-ups.',
-      `Superset 1, ${sets} rondes: pull-ups zoveel mogelijk met strakke techniek (je meetmoment voor max pull-ups) + tricep dips max − 2. 2 min rust.`,
-      `Superset 2, ${sets} rondes: shoulder press (dumbbells) 6–10, 2 × 16–20 kg + lateral raise 12–15, licht (6–10 kg). 60 s rust.`,
-      'Core: dead bug 2 × 10 per kant + side plank 2 × 30 s per kant.',
-      PROGRESSIE] };
-}
-function gluteSession(sets, knee) {
-  return { id: 'kr-vr', sport: 'strength', legs: 'light', dur: 20, title: 'Kracht · bilspieren + knie (KB)', summary: `KB swings + eenbenige hip thrust${knee ? ' + knie-stabiliteit' : ''}`,
-    details: [
-      'Warming-up 2 min: halo met KB 16 kg, 10 hip hinges, 10 lichte swings.',
-      `KB swing 24 kg: ${sets + 2} × 10, elke minuut op de minuut. Explosief vanuit de heup, knijp je billen aan bovenin.`,
-      `Superset, ${sets} rondes: eenbenige hip thrust (schouders op de bank) 8–10 per been, 2 s vasthouden boven + zijlig heupabductie 15 per been, langzaam, teen iets omlaag. Rechts eerst, links doet evenveel. Gaat rechts 3 × 10 strak? Leg dan een DB van 10–16 kg op je heup. Log de herhalingen rechts als "Eenbenige glute bridge rechts".`,
-      knee ? 'Knie-stabiliteit: lateral step-down van een traptrede 2 × 8 per been, 3 s zakken, knie boven je 2e teen + wall sit 2 × 45 s.'
-        : 'Step-up (kniehoogte): 2 × 8 per been, licht en snel omhoog.',
-      'Copenhagen plank 2 × 20 s per kant.',
-      'Licht houden (RIR 3): morgen is je lange duurloop. Liever op zondag? Dat mag ook.',
-      GLUTE_CUE] };
-}
-
-const Q = {
-  basis: { key: 'I', rest: '2:30 dribbelen', sets: [['5 × 1000 m', 62], ['6 × 1000 m', 68], ['5 × 1200 m', 68]] },
-  drempel: { key: 'T', rest: '2 min dribbelen', sets: [['4 × 2 km', 65], ['3 × 3 km', 68], ['5 × 2 km', 72]] },
-  snelheid: { key: 'I', rest: '2:30 dribbelen', sets: [['6 × 1000 m', 62], ['5 × 1200 m', 68], ['12 × 400 m', 55, 'R', '400 m dribbelen']] },
-  marathon: { key: 'T', rest: '2 min dribbelen', sets: [['5 × 2 km', 70], ['3 × 3 km', 70], ['2 × 5 km', 72, 'T', '3 min dribbelen']] }
-};
-function quality(c) {
-  let set, dur, key, rest;
-  if (c.tuneup) [set, dur, key, rest] = ['4 × 1 km', 45, 'T', '2 min dribbelen'];
-  else if (c.phase === 'race') [set, dur, key, rest] = ['3 × 1 km', 40, 'M', '2 min dribbelen'];
-  else if (c.phase === 'taper') [set, dur, key, rest] = c.wtr === 2 ? ['4 × 2 km', 60, 'T', '2 min dribbelen'] : ['5 × 1 km', 50, 'T', '2 min dribbelen'];
-  else if (c.deload) [set, dur, key, rest] = c.phase === 'basis' ? ['4 × 1600 m', 55, 'T', '90 s dribbelen'] : ['4 × 1 km', 50, 'T', '90 s dribbelen'];
-  else { const q = Q[c.phase], s = q.sets[c.bw - 1]; [set, dur, key, rest] = [s[0], s[1], s[2] || q.key, s[3] || q.rest] }
-  const [pl, pv] = PACE[key];
-  // Afstand: herhalingen op tempo + de rest van de tijd (in-/uitlopen, dribbelpauzes) op ~5:30/km
-  const [n, len, unit] = (set.match(/(\d+) × ([\d.]+) (k?m)/) || [0, 0, 0, 'km']).slice(1);
-  const workKm = +n * +len / (unit === 'm' ? 1000 : 1);
-  const workMin = workKm * { I: 3.45, T: 3.75, M: 4.17, R: 3.25 }[key];
-  return {
-    id: 'di-iv', sport: 'run', dur, km: halfKm(workKm + Math.max(0, dur - workMin) / 5.5), blokken: loopBlokken(set, key, rest),
-    title: (c.tuneup ? 'Scherp houden · ' : key === 'I' || key === 'R' ? 'Intervallen · ' : 'Tempo · ') + set,
-    summary: `@ ${pl} ${pv}, ${rest}`,
-    details: [
-      `15 min inlopen @ ${P.easy} + 4 × 20 s versnellingen.`,
-      `${set} @ ${pv}, ${rest}.`,
-      '10 min uitlopen.',
-      c.tuneup ? `Wedstrijdweek (${c.tuneup.name}): kort en scherp, niet vermoeien.`
-        : key === 'T' ? 'Drempel = "comfortabel zwaar": een tempo dat je 20–25 min vol zou kunnen houden.'
-        : 'De laatste herhaling moet net zo snel kunnen als de eerste. Lukt dat niet, stop dan een herhaling eerder.'
-    ]
-  };
-}
-
-const MARATHON_LR = {
-  15: [26, '26 km rustig', `Alles @ ${P.easy}.`],
-  14: [28, '28 km, laatste 6 km @ M-tempo', `22 km @ ${P.easy}, dan 6 km @ ${P.m}.`, [[22, E], [6, P.m]]],
-  13: [30, '30 km met 3 × 4 km @ M-tempo', `8 km rustig, 3 × 4 km @ ${P.m} met 1 km rustig ertussen, rest rustig.`, [[8, E], [4, P.m], [1, E], [4, P.m], [1, E], [4, P.m], [null, E]]],
-  12: [22, '22 km rustig', 'Herstelweek.'],
-  11: [30, '30 km met 2 × 6 km @ M-tempo', `8 km rustig, 2 × 6 km @ ${P.m} met 2 km rustig ertussen, rest rustig.`, [[8, E], [6, P.m], [2, E], [6, P.m], [null, E]]],
-  10: [32, '32 km, laatste 5 km @ M-tempo', `27 km @ ${P.easy}, dan 5 km @ ${P.m}.`, [[27, E], [5, P.m]]],
-  9: [30, '30 km met 14 km @ M-tempo', `8 km rustig, 14 km @ ${P.m}, 8 km uitlopen.`, [[8, E], [14, P.m], [null, E]]],
-  8: [22, '22 km rustig', 'Herstelweek.'],
-  7: [34, '34 km, laatste 8 km progressief naar M-tempo', `26 km @ ${P.easy}, dan 8 km steeds sneller tot ${P.m}.`, [[26, E], [2, '4:40–4:50/km'], [2, '4:25–4:35/km'], [2, '4:15–4:25/km'], [2, P.m]]],
-  6: [32, '32 km met 16 km @ M-tempo', `8 km rustig, 16 km @ ${P.m}, 8 km uitlopen.`, [[8, E], [16, P.m], [null, E]]],
-  5: [33, '33 km met 18 km @ M-tempo', `6 km rustig, 18 km @ ${P.m}, rest uitlopen. Generale repetitie voor voeding en schoenen.`, [[6, E], [18, P.m], [null, E]]],
-  4: [24, '24 km rustig', 'Herstelweek.'],
-  3: [32, '32 km met 2 × 8 km @ M-tempo', `6 km rustig, 2 × 8 km @ ${P.m} met 2 km rustig ertussen, rest uitlopen. Laatste grote training.`, [[6, E], [8, P.m], [2, E], [8, P.m], [null, E]]],
-  2: [24, '24 km met 8 km @ M-tempo', `10 km rustig, 8 km @ ${P.m}, 6 km uitlopen.`, [[10, E], [8, P.m], [null, E]]],
-  1: [16, '16 km met 5 km @ M-tempo', `8 km rustig, 5 km @ ${P.m}, 3 km uitlopen.`, [[8, E], [5, P.m], [null, E]]]
-};
-// Eenmalige bijsturing van de lange duurloop (maandag van de week). 30-11: langste recente loop 15,7 km (20-11), 28-11 maar 8,9 km.
-const LR_OVERRIDES = { '2026-11-30': [18, '18 km met 2 × 3 km @ M-tempo', `6 km rustig, 3 km @ ${P.m}, 1 km rustig, 3 km @ ${P.m}, rest uitlopen.`, [[6, E], [3, P.m], [1, E], [3, P.m], [null, E]]] };
-function longRun(c) {
-  let km, desc, how, segs;
-  const o = LR_OVERRIDES[ymd(c.mon)];
-  if (o) [km, desc, how, segs] = o;
-  else if (c.phase === 'marathon' || c.phase === 'taper') [km, desc, how, segs] = MARATHON_LR[c.wtr];
-  else if (c.phase === 'basis') {
-    // Start op 16 km: in sep 2026 ~50 km/week (langste 19,6), in okt teruggevallen naar ~25 en knie onrustig
-    const b = Math.min(16 + 2 * c.cycle, 24);
-    [km, desc, how, segs] = [
-      [b, `${b} km rustig`, `Alles @ ${P.easy}.`],
-      [b + 2, `${b + 2} km, laatste 4 km @ M-tempo`, `${b - 2} km @ ${P.easy}, dan 4 km @ ${P.m}.`, [[b - 2, E], [4, P.m]]],
-      [Math.min(b + 3, 26), `${Math.min(b + 3, 26)} km met 2 × 5 km @ M-tempo`, `6 km rustig, 5 km @ ${P.m}, 1 km rustig, 5 km @ ${P.m}, rest uitlopen.`, [[6, E], [5, P.m], [1, E], [5, P.m], [null, E]]],
-      [b - 4, `${b - 4} km rustig`, `Alles @ ${P.easy}. Herstelweek.`]
-    ][c.bw - 1];
-  } else if (c.phase === 'drempel') {
-    [km, desc, how, segs] = [
-      [22, '22 km met 3 × 3 km @ HM-tempo', `8 km rustig, 3 × 3 km @ ${P.hm} met 1 km rustig ertussen, rest uitlopen.`, [[8, E], [3, P.hm], [1, E], [3, P.hm], [1, E], [3, P.hm], [null, E]]],
-      [24, '24 km, laatste 5 km @ HM-tempo', `19 km @ ${P.easy}, dan 5 km @ ${P.hm}.`, [[19, E], [5, P.hm]]],
-      [24, '24 km met 2 × 5 km @ M-tempo', `6 km rustig, 2 × 5 km @ ${P.m} met 1 km rustig ertussen, rest uitlopen.`, [[6, E], [5, P.m], [1, E], [5, P.m], [null, E]]],
-      [16, '16 km rustig', 'Herstelweek.']
-    ][c.bw - 1];
-  } else if (c.phase === 'snelheid') {
-    [km, desc, how, segs] = [
-      [22, '22 km rustig', `Alles @ ${P.easy}.`],
-      [24, '24 km, laatste 3 km progressief', `21 km @ ${P.easy}, dan 3 km steeds sneller tot ${P.hm}.`, [[21, E], [1, '4:25–4:35/km'], [1, P.m], [1, P.hm]]],
-      [24, '24 km met 2 × 5 km @ M-tempo', `6 km rustig, 2 × 5 km @ ${P.m} met 1 km rustig ertussen, rest uitlopen.`, [[6, E], [5, P.m], [1, E], [5, P.m], [null, E]]],
-      [16, '16 km rustig', 'Herstelweek.']
-    ][c.bw - 1];
-  } else if (c.phase === 'herstel') return easyRun('za-lr', 'Rustige loop', 40, { optional: true, pace: P.rec });
-  else return null;
-  return {
-    id: 'za-lr', sport: 'run', title: `Lange duurloop · ${km} km`, km, dur: runDur(km), summary: desc, blokken: segs ? langBlokken(km, segs) : null,
-    details: [how,
-      c.phase === 'marathon' || c.phase === 'taper' ? 'Oefen je racevoeding: 60–90 g koolhydraten per uur, elke 25–30 min een gel.' : 'Duurt het langer dan 90 min? Neem gels of sportdrank mee (30–60 g koolhydraten per uur).',
-      'Kies een vlak parcours voor de stukken op tempo.']
-  };
-}
-
-function raceSession(r) {
-  const km = +r.km;
-  const tips = km >= 40
-    ? ['Ontbijt 3 uur voor de start: 2–3 g koolhydraten per kg lichaamsgewicht.', '10 min heel rustig inlopen is genoeg.', 'Eerste 5 km 2–3 s/km langzamer dan je doeltempo. Na 30 km mag je versnellen als het goed voelt.', 'Gel elke 25–30 min, begin na 30–40 min.']
-    : km >= 20
-      ? ['15 min inlopen + 4 versnellingen.', 'Eerste 3 km gecontroleerd, dan op schema. Vanaf 15 km alles geven.', '1 gel na ongeveer 45 min.', 'Dit is een ijkpunt: je tijd bepaalt je doeltempo voor Berlijn.']
-      : ['20 min inlopen + 4–6 versnellingen.', 'Eerste km niet te snel: 2–3 s/km boven doeltempo.', 'Halverwege beoordelen; de laatste 2–3 km alles geven.'];
-  return { id: 'race-' + r.id, sport: 'run', race: true, title: `🏁 ${r.name}`, km, dur: Math.round(km * 4.1) + 20,
-    summary: `${String(km).replace('.', ',')} km${r.target ? ` · doel ${r.target}` : ''}`, details: tips };
-}
-
-// Fietsen ⇄ lopen wisselen (bv. bij slecht weer). Zelfde id, zodat de log en het verplaatsen blijven werken.
-// Omrekening op trainingseffect, niet op tijd: lopen belast meer, dus korter; fietsen langer.
-const r5 = x => Math.round(x / 5) * 5;
-const canSwap = s => (s.sport === 'run' || s.sport === 'bike') && !s.race && s.id !== 'shake' && !/FTP-test/.test(s.title);
-function swapSport(s) {
-  const tag = { swappedFrom: s.sport, optional: s.optional };
-  if (s.sport === 'bike') {
-    const easy = /Z1/.test(s.summary);
-    const dur = Math.min(Math.max(r5(s.dur * 0.6), 20), 60);
-    return { ...easyRun(s.id, easy ? 'Herstelloop (i.p.v. fietsen)' : 'Rustige loop (i.p.v. fietsen)', dur, { pace: easy ? P.rec : P.easy,
-      extra: [`Vervangt: ${s.title} (${s.dur} min). Lopen belast meer dan fietsen, dus korter.`,
-        /sweet/.test(s.title) ? 'Geen sweet spot-equivalent: je loopkwaliteit zit al op dinsdag. Houd het rustig.' : null,
-        /-(heen|terug)$/.test(s.id) ? 'Wissel op een woon-werkdag maar één rit naar lopen. De andere sla je over: 2 × 50 min lopen is te veel.' : null,
-        'Loopband? Zet hem op 1% helling.'].filter(Boolean) }), ...tag };
-  }
-  const watt = (lo, hi) => `${lo}–${hi}% FTP${watts(lo, hi)}`;
-  if (s.id === 'di-iv' && !/Herstel/.test(s.title)) {
-    const vo2 = /^Interval/.test(s.title);
-    const [set, lo, hi, rest] = vo2 ? ['5 × 4 min', 106, 115, '4 min Z1'] : ['2 × 15 min', 95, 100, '5 min Z1'];
-    return { id: s.id, sport: 'bike', title: `Fiets-${vo2 ? 'intervallen' : 'drempel'} · ${set} (i.p.v. lopen)`, dur: 70, km: rideKm(70),
-      blokken: fietsBlokken(set, lo, hi, vo2 ? 4 : 5, 70),
-      summary: `70 min · ${set} @ ${watt(lo, hi)}, ${rest}`,
-      details: [`Vervangt: ${s.title}.`, '15 min inrijden in Z2 + 3 × 1 min snel.', `${set} @ ${watt(lo, hi)}, ${rest} ertussen.`, 'Rest uitrijden in Z1–Z2. Trainer of een stuk zonder stoplichten.'], ...tag };
-  }
-  const long = s.id === 'za-lr';
-  const dur = r5(s.dur * (long ? 1.6 : 1.4));
-  const [lo, hi, z] = s.summary.includes(P.rec) ? [55, 70, 'Z1–Z2'] : [60, 75, 'Z2'];
-  return { id: s.id, sport: 'bike', title: `${long ? 'Lange duurrit' : 'Duurrit'} (i.p.v. lopen)`, dur, km: rideKm(dur),
-    summary: `${dur} min (~${rideKm(dur)} km) · ${z} ${watt(lo, hi)}`,
-    details: [`Vervangt: ${s.title} (${s.dur} min). Fietsen belast minder, dus langer.`,
-      /tempo/i.test(s.summary) ? `De tempostukken uit de loop rijd je als blokken van gelijke duur @ ${watt(80, 87)}.` : null,
-      long ? 'Neem 60 g koolhydraten per uur mee.' : null,
-      'Cadans 85–95 rpm.'].filter(Boolean), ...tag };
-}
-
-// Weekschema voor de context. Index 0 = maandag.
-function plan(c) {
-  const { phase, bw, wtr, deload } = c;
-  const pre = ['basis', 'drempel', 'snelheid'].includes(phase);
-  const mar = phase === 'marathon';
-  const w = [[], [], [], [], [], [], []];
-  const home = i => isHome(ymd(addDays(c.mon, i)));
-  const homeOpt = (s, opt) => { s.optional = opt; return s };
-
-  if (phase === 'herstel') {
-    w[0] = home(0) ? [homeOpt(homeRide('ma-terug', 'Thuiswerkdag · herstelrit', 45, true), true)] : [commute('ma-heen', 'Woon-werk heen', true), commute('ma-terug', 'Woon-werk terug', true)];
-    w[2] = [easyRun('wo-ez', 'Herstelloop', 30, { optional: true, pace: P.rec })];
-    w[3] = home(3) ? [homeOpt(homeRide('do-terug', 'Thuiswerkdag · herstelrit', 45, true), true)] : [commute('do-heen', 'Woon-werk heen', true), commute('do-terug', 'Woon-werk terug', true)];
-    w[5] = [longRun(c)];
-    w[6] = [mobility('zo-mob', 'Mobiliteit + foamrollen', 15)];
-    return w;
-  }
-
-  // Maandag
-  if (home(0)) w[0].push(homeOpt(homeRide('ma-terug', 'Thuiswerkdag · duurrit', 60, true,
-    ['Vervangt de 2 × 40 km woon-werk. Houd hem rustig: morgen is je kwaliteitstraining.', 'Geen tijd? Dan liever 30 min dan niets; overslaan mag ook.']), phase === 'race'), mobility('ma-mob'));
-  else w[0].push(commute('ma-heen', 'Woon-werk heen', phase === 'race'), commute('ma-terug', 'Woon-werk terug', true, ['Herstelrit voor de kwaliteitstraining van dinsdag.']), mobility('ma-mob'));
-
-  // Dinsdag
-  w[1].push(c.postRace ? easyRun('di-iv', 'Herstelloop na wedstrijd', 40, { pace: P.rec, extra: ['Benen nog moe van de wedstrijd: echt rustig, intervallen deze week overslaan.'] }) : quality(c));
-  const k4 = ymd(c.mon) >= STRENGTH4_FROM, kSets = deload || c.tuneup || c.postRace ? 2 : 3;
-  const legs = k4 ? legsSession : strengthA;
-  if (pre) w[1].push(legs(kSets, 'zwaar', c.knee));
-  else if (mar) w[1].push(legs(2, wtr <= 8 ? 'licht' : 'onderhoud', c.knee));
-  else if (phase === 'taper' && wtr === 2) w[1].push(legs(2, 'licht', c.knee));
-  // Bovenlijf op maandag (opbouwfases) en donderdag (ook als onderhoud in het marathonblok)
-  if (k4 && pre) w[0].push(upperPush(kSets));
-
-  // Woensdag
-  // Eerste basisblok korter: loopvolume geleidelijk opbouwen vanaf ~22 km/week
-  const ez = mar ? [65, 70, 75, 50][bw - 1] : phase === 'taper' ? (wtr === 2 ? 50 : 40) : phase === 'race' ? 30
-    : phase === 'basis' && c.cycle === 0 ? [40, 45, 50, 35][bw - 1] : [50, 55, 60, 40][bw - 1];
-  w[2].push(easyRun('wo-ez', 'Rustige duurloop', ez, { strides: phase !== 'race', extra: ['Zware benen van de kracht van dinsdag? Loop dan gerust 5:20/km.'] }));
-
-  // Donderdag
-  const sweet = pre && !deload && !c.tuneup && !c.postRace;
-  const ss = [['3 × 10 min', 88], ['3 × 12 min', 90], ['2 × 20 min', 92]][bw - 1];
-  const thuNote = phase === 'race' ? ['Raceweek: liever met de trein of auto? Prima, sla de ritten dan over.'] : [];
-  const thuHome = home(3);
-  if (!thuHome) w[3].push(commute('do-heen', 'Woon-werk heen', phase === 'race', ['Rustig rijden, spaar je voor de rit terug.', ...thuNote]));
-  const ftpTest = settings.ftpTestDate && ymd(addDays(c.mon, 3)) === settings.ftpTestDate;
-  // Thuiswerkdag: de kernrit als losse rit vanaf huis, met in- en uitrijden
-  const thuDur = ftpTest ? 70 : [75, 80, 80][bw - 1];
-  const [thuKm, thuMin, thuPre] = thuHome ? [rideKm(thuDur), thuDur, 'Thuiswerkdag · '] : [COMMUTE_KM, rideDur(COMMUTE_KM), 'Terug · '];
-  const thuInfo = thuHome ? `${thuMin} min (~${thuKm} km)` : `${COMMUTE_KM} km`;
-  const thuHomeNote = thuHome ? ['Thuiswerkdag: losse rit vanaf huis (of op de trainer), voor of na het werk. Zonder woon-werkrit in de benen rij je deze frisser dan normaal.'] : [];
-  w[3].push(ftpTest
-    ? { id: 'do-terug', sport: 'bike', title: thuPre + 'FTP-test 20 min', km: thuKm, dur: thuMin,
-        blokken: [stap('warm', 900, doelWatt(60, 75)), { herhaal: 3, stappen: [stap('werk', 60), stap('rust', 60, doelWatt(40, 55))] },
-          stap('rust', 300, doelWatt(60, 75)), stap('werk', 1200), stap('koel', Math.max(300, thuMin * 60 - 900 - 360 - 300 - 1200), doelWatt(55, 70))], summary: `${thuInfo} · 20 min zo hard als je gelijkmatig volhoudt`,
-        details: [...thuHomeNote, 'Waarom: zonder test in het afgelopen jaar ligt je FTP ergens tussen ~276 W (ondergrens uit je beste 20 min in gewone ritten) en 310 W. Je sweet spot van 22 okt wijst op ~285–300 W. Een test maakt al je zones betrouwbaar.',
-          '15 min inrijden in Z2, daarna 3 × 1 min snel (100+ rpm) met 1 min rustig, dan 5 min Z2.',
-          '20 min all-out maar gelijkmatig: begin rond 290 W en voer pas na 10 min op als het kan. Kies het langste stuk zonder stoplichten.',
-          'Rest van de rit rustig uitrijden.',
-          'Vul bij "Gem./NP" het gemiddelde vermogen van die 20 min in (staat in Garmin als ronde of als "max. gemiddeld vermogen 20 min"). Je FTP is ≈ 95% daarvan: pas hem aan onder ⚙ Instellingen.'] }
-    : sweet
-    ? { id: 'do-terug', sport: 'bike', title: `${thuPre}sweet spot ${ss[0]}`, km: thuKm, dur: thuMin, blokken: fietsBlokken(ss[0], 88, 94, 5, thuMin), summary: `${thuInfo} · ${ss[0]} @ 88–94% FTP${watts(88, 94)}`,
-        details: [...thuHomeNote, '15 min inrijden in Z2.', `${ss[0]} @ 88–94% FTP${watts(88, 94)}, met 5 min Z1 tussen de blokken.`, 'Cadans 85–95. Kies een stuk zonder stoplichten.', thuHome ? '10–15 min uitrijden in Z1–Z2.' : 'Rest van de rit in Z1–Z2.'] }
-    : thuHome
-    ? homeRide('do-terug', 'Thuiswerkdag · duurrit', 60, phase === 'race' || phase === 'taper', [mar ? 'Marathonblok: geen sweet spot meer, de benen zijn voor het lopen.' : 'Deze week geen blok. Alles in Z2.', ...thuNote])
-    : commute('do-terug', 'Woon-werk terug', phase === 'race' || phase === 'taper', [mar ? 'Marathonblok: geen sweet spot meer, de benen zijn voor het lopen.' : 'Deze week geen blok. Alles in Z2.', ...thuNote]));
-  if (phase === 'race') w[3].forEach(s => s.optional = true);
-  if (k4 && (pre || (mar && wtr > 8))) w[3].push(upperCore(pre ? kSets : 2));
-
-  // Vrijdag
-  if (pre) {
-    if (!c.tuneup) w[4].push(k4 ? gluteSession(kSets, c.knee) : strengthB(kSets, c.knee));
-    w[4].push(easyRun('vr-rec', 'Herstelloop', 30, { optional: true, pace: P.rec, extra: ['Alleen als de benen goed voelen. Anders overslaan, dat is ook prima.'] }));
-  } else if (mar || phase === 'taper') w[4].push(easyRun('vr-ez', 'Rustige loop + strides', mar && !deload ? 45 : 35, { strides: true }));
-  else w[4].push(mobility('vr-mob', 'Rust / mobiliteit'));
-
-  // Zaterdag
-  const lr = longRun(c);
-  if (lr) w[5].push(lr);
-
-  // Zondag
-  if (mar) w[6].push(easyRun('zo-ez', 'Herstelloop', deload ? 30 : 40, { pace: P.rec, extra: ['Rustig de benen losmaken na de lange duurloop.'] }));
-  else w[6].push({ id: 'zo-rit', sport: 'bike', title: 'Herstelrit of rust', optional: true, km: rideKm(75), dur: 75, summary: `60–90 min (~${rideKm(60)}–${rideKm(90)} km) · Z1–Z2 50–70% FTP${watts(50, 70)}`,
-    details: ['Optioneel. Moe na de lange duurloop? Neem dan rust.', 'Koffiestop toegestaan.',
-      home(0) || home(3) ? 'Thuiswerkweek: je mist woon-werkkilometers, dus deze rit telt zwaarder. Voel je je goed, rij dan de volle 90 min.' : null].filter(Boolean) });
-  w[6].push(mobility('zo-mob', 'Mobiliteit + foamrollen', 15));
-
-  // Wedstrijden: racedag vervangen, dag ervoor shake-out, dag erna geen looptraining of kracht
-  for (const r of c.races) {
-    const ri = weekday(r.date);
-    w[ri] = [raceSession(r)];
-    if (ri > 0) w[ri - 1] = [...w[ri - 1].filter(s => s.sport === 'bike' || s.sport === 'mobility'),
-      { id: 'shake', sport: 'run', title: 'Shake-out', km: 4, dur: 20, summary: '20 min heel rustig + 4 strides', details: ['20 min heel rustig, daarna 4 × 15 s versnellingen.', 'Koolhydraten aanvullen, vroeg naar bed.'] }];
-    if (ri > 1) w[ri - 2] = w[ri - 2].filter(s => s.sport !== 'strength');
-    if (ri < 6) w[ri + 1] = w[ri + 1].filter(s => s.sport === 'bike' || s.sport === 'mobility');
-  }
-  return w;
-}
-
-// Losse, eenmalig toegevoegde trainingen (op datum)
-const EXTRA_RUNS = { '2026-11-29': { id: 'extra-run', title: 'Rustige duurloop · 14 km', dur: 70 } };
-
-// ---- Aanpassingen van de coach ----
-// Sleutel = oorspronkelijke datum + sessie-id, net als bij swaps en moves. Bij sport en dag wint de nieuwste keuze
-// (eigen wissel/verplaatsing of die van de coach). `voor` = de sport waarvoor duur en teksten bedoeld zijn:
-// wissel je daarna zelf terug, dan vervallen die. Gelogde sessies worden nooit verwijderd.
-const adjustFor = key => (adjustments.items || {})[key];
-function adjustEdit(s, a) {
-  const r = { ...s };
-  // Duur en afstand schalen met elkaar mee, tenzij beide zijn opgegeven
-  const dur = a.duur || (a.km && s.km ? Math.round(s.dur * a.km / s.km) : s.dur);
-  const km = a.km || (s.km && dur !== s.dur ? (s.sport === 'run' ? halfKm(s.km * dur / s.dur) : Math.round(s.km * dur / s.dur)) : s.km);
-  if (dur !== s.dur || km !== s.km) {
-    const fix = t => {
-      let u = String(t).replaceAll(`${s.dur} min`, `${dur} min`);
-      if (s.km) u = u.replace(new RegExp(`(?<![\\d.,×] ?)${String(s.km).replace('.', '[.,]')} km`, 'g'), `${km} km`);
-      return u;
-    };
-    Object.assign(r, { dur, km, blokken: null, title: fix(s.title), summary: fix(s.summary || ''), details: (s.details || []).map(fix) });
-  }
-  if (a.titel) r.title = a.titel;
-  if (a.samenvatting) Object.assign(r, { summary: a.samenvatting, blokken: null });
-  if (a.details) Object.assign(r, { details: a.details, blokken: null });
-  return r;
-}
-function adjustSession(s, key, logged) {
-  const a = adjustFor(key), own = swaps[key];
-  if (a && a.vervallen && !logged) return null;
-  let sport = own && own.sport;
-  if (a && a.sport && (!own || (a.sportSaved || '') > (own.saved || ''))) sport = a.sport;
-  const base = s.sport;
-  let r = a && a.voor === base ? adjustEdit(s, a) : s;
-  if (sport && sport !== r.sport && canSwap(r)) r = swapSport(r);
-  if (a && a.voor !== base && a.voor === r.sport) r = adjustEdit(r, a);
-  if (a && !a.vervallen && (a.voor === base || a.voor === r.sport || a.naar)) r = { ...r, coached: true, details: a.reden ? [`🧑‍🏫 Aangepast door de coach: ${a.reden}`, ...(r.details || [])] : r.details };
-  return r;
-}
-function moveFor(key) {
-  const own = moves[key], a = adjustFor(key);
-  if (a && a.naar && (!own || (a.naarSaved || '') > (own.saved || ''))) return { to: a.naar };
-  return own;
-}
-
-// Weekschema inclusief coach-aanpassingen, zelf gewisselde sport en verplaatste sessies (binnen dezelfde week)
-function weekPlan(mon) {
-  const w = plan(context(mon));
-  for (let i = 0; i < 7; i++) {
-    const x = EXTRA_RUNS[ymd(addDays(mon, i))];
-    if (x) w[i].unshift(easyRun(x.id, x.title, x.dur));
-  }
-  for (let i = 0; i < 7; i++) {
-    const orig = ymd(addDays(mon, i));
-    // Alleen sessies van deze dag zelf; wat al hierheen verplaatst is, is al verwerkt
-    w[i] = w[i].map(s => {
-      if (s.movedFrom) return s;
-      const key = orig + '|' + s.id, mv = moveFor(key);
-      const day = mv && !mv.deleted ? mv.to : orig, l = getLog(day + '|' + s.id);
-      return adjustSession(s, key, !!(l && l.status !== 'skipped'));
-    }).filter(Boolean);
-    for (const s of w[i].filter(x => !x.movedFrom)) {
-      const mv = moveFor(orig + '|' + s.id);
-      if (!mv || mv.deleted || mv.to === orig) continue;
-      const to = weekday(mv.to);
-      if (+monday(parseYmd(mv.to)) !== +mon) continue;
-      w[i] = w[i].filter(x => x !== s);
-      w[to].push({ ...s, movedFrom: orig });
-    }
-  }
-  for (let i = 0; i < 7; i++) w[i] = applySick(w[i], ymd(addDays(mon, i)));
-  for (let i = 0; i < 7; i++) w[i] = applyBusy(w[i], ymd(addDays(mon, i)));
-  return w;
-}
-
-// Ziek (vanaf 02-11-2026): ziektedag = alleen rustige mobiliteit. Daarna 2 terugkeerdagen zonder intensiteit,
-// en tot 5 dagen na de laatste ziektedag een waarschuwing bij zware sessies. Al gelogde sessies blijven staan.
-const isSick = date => !!(settings.sickDates || {})[date];
-function daysSinceSick(date) {
-  if (isSick(date)) return 0;
-  for (let n = 1; n <= 5; n++) if (isSick(ymd(addDays(parseYmd(date), -n)))) return n;
-  return null;
-}
-const isHard = s => !s.race && (s.id === 'di-iv' && !/herstel/i.test(s.title) || s.id === 'za-lr' && /tempo|×/i.test(s.title) || s.sport === 'bike' && /sweet|FTP|VO2|drempel/i.test(s.title));
-const SICK_RULE = 'Vuistregel: alleen klachten boven de nek (keel, neus)? Dan mag rustig bewegen. Koorts, spierpijn, hoesten op de borst of je algeheel ziek voelen? Dan volledige rust en pas trainen als je 24 u koortsvrij bent.';
-function applySick(day, date) {
-  const n = daysSinceSick(date);
-  if (n === null) return day;
-  const logged = s => { const l = getLog(date + '|' + s.id); return l && l.status !== 'skipped' };
-  if (n === 0) {
-    const keep = day.filter(logged);
-    return [...keep, { id: 'ziek-mob', sport: 'mobility', title: 'Ziek · rustige mobiliteit', dur: 15, summary: 'Geen training. Rustige mobiliteit en eventueel wandelen',
-      details: ['Vandaag geen training. Herstel gaat voor: rust, veel drinken, goed slapen.', SICK_RULE,
-        'Rustige mobiliteit, alles zonder inspanning: 90/90 heupen 2 × 8, couch stretch 2 × 45 s per kant, kuitstretch 2 × 45 s, thoracale rotatie 2 × 8 per kant, cat-cow 10 ×.',
-        'Glute bridge-hold 2 × 30 s per been (rechts eerst) mag, dat is licht genoeg en houdt de bilspier-activatie gaande.',
-        'Voel je je goed genoeg, dan mag je 20–30 min buiten wandelen. Hartslag laag houden.',
-        'Nog ziek morgen? Zet die dag ook op 🤒. De terugkeerdagen schuiven dan vanzelf op.'] }];
-  }
-  return day.map(s => {
-    if (logged(s)) return s;
-    if (n <= 2 && isHard(s)) {
-      if (s.sport === 'run') {
-        const dur = s.id === 'za-lr' ? Math.round(s.dur * 0.75) : Math.min(s.dur, 40);
-        return easyRun(s.id, (s.id === 'za-lr' ? 'Rustige duurloop' : 'Rustige loop') + ' (na ziekte)', dur,
-          { extra: [`Terugkeerdag ${n} na ziekte: ${s.title.toLowerCase()} vervalt. Niet inhalen, het blok loopt gewoon door.`, 'Voelt het zwaar of komt de keelpijn terug? Stop en neem nog een dag rust.', SICK_RULE] });
-      }
-      if (s.sport === 'bike') return { ...s, blokken: null, title: s.title.replace(/sweet spot.*|FTP-test.*|VO2.*|drempel.*/i, '') + 'rustig (na ziekte)', summary: `${s.km} km · Z1–Z2 55–70% FTP${watts(55, 70)}`,
-        details: [`Terugkeerdag ${n} na ziekte: geen blokken, alles in Z1–Z2.`, 'Wind tegen of je voelt je slap? Dan liever met de auto of de trein.', SICK_RULE] };
-    }
-    if (n <= 2 && s.sport === 'strength') return { ...s, title: s.title + ' (licht)', summary: s.summary.replace(/^\d rondes/, '2 rondes').replace(/plyometrie \+ /, ''), details: [`Terugkeerdag ${n} na ziekte: 2 rondes in plaats van 3, geen plyometrie, nergens tot falen. Voel je je slap? Overslaan.`, ...s.details] };
-    if (n <= 2 && s.sport === 'run') return { ...s, summary: s.summary.replace(/ \+ 6 × 20 s strides/, ''), details: [`Terugkeerdag ${n} na ziekte: rustig houden, strides overslaan. Hartslag ligt de eerste dagen vaak 5–10 slagen hoger.`, ...s.details] };
-    if (isHard(s)) return { ...s, details: [`${n} dagen na ziekte: doe de intensieve delen alleen als je minstens 48 u klachtenvrij bent en de rustige lopen normaal voelden (hartslag niet verhoogd). Twijfel? Dan rustig, zonder tempo.`, ...s.details] };
-    return s;
-  });
-}
-// Drukke klusperiode (verbouwing) 19-11 t/m 29-11-2026: alleen de sleutelsessies. Kracht (behalve bilspieren/knie), optionele
-// sessies en de M-tempo's vervallen, de lange duurloop is rustig en maximaal 80 min, de rustige duurloop maximaal 40 min.
-// Woon-werk en intervallen blijven. Vanaf 30-11 geldt het gewone schema weer. Al gelogde sessies blijven staan.
-const BUSY_FROM = '2026-11-19', BUSY_UNTIL = '2026-11-30';
-const BUSY_NOTE = 'Drukke klusperiode t/m 29-11: ingekort, vanaf 30-11 weer het volledige schema.';
-function applyBusy(day, date) {
-  if (date < BUSY_FROM || date >= BUSY_UNTIL) return day;
-  const logged = s => { const l = getLog(date + '|' + s.id); return l && l.status !== 'skipped' };
-  return day.filter(s => logged(s) || !['kr-ma', 'kr-do', 'krachtA', 'vr-rec', 'zo-rit'].includes(s.id)).map(s => {
-    if (logged(s) || s.race) return s;
-    if (s.id === 'za-lr' && s.sport === 'run' && s.dur > 80) {
-      const r = easyRun('za-lr', 'Rustige duurloop', 80, { extra: [BUSY_NOTE, 'Geen M-tempo en geen 18–20 km: na ziekte en met weinig loopvolume bouw je rustig op.'] });
-      return { ...r, title: `Lange duurloop · ${r.km} km`, optional: false };
-    }
-    if (s.id === 'wo-ez' && s.sport === 'run' && s.dur > 40) return easyRun('wo-ez', s.title, 40, { strides: true, extra: [BUSY_NOTE] });
-    if (s.id === 'kr-vr') return { ...s, details: [BUSY_NOTE, ...(s.details || [])] };
-    return s;
-  });
-}
-function sessionFor(date, id) {
-  return weekPlan(monday(parseYmd(date)))[weekday(date)].find(x => x.id === id);
-}
-// Coachadvies bij het verplaatsen van kracht: zware benen niet vlak voor of na de lange duurloop of een wedstrijd
-function moveAdvice(s, w, to) {
-  if (s.sport !== 'strength') return '';
-  const has = (i, f) => i >= 0 && i < 7 && w[i].some(f);
-  const long = x => x.id === 'za-lr' || x.race;
-  // Alleen beensessies botsen met lopen; bovenlijf kan bijna altijd
-  if (has(to, x => x.sport === 'strength')) return '⚠ al een krachtsessie op die dag';
-  if (!s.legs) return '✓ goede dag';
-  if (has(to, long)) return '⚠ zelfde dag als je lange duurloop of wedstrijd';
-  const legs = x => x.sport === 'strength' && x.legs;
-  if (has(to - 1, legs) || has(to + 1, legs)) return '⚠ te dicht op je andere beensessie';
-  if (s.legs === 'light') return '✓ goede dag';
-  if (has(to + 1, long)) return '⚠ dag voor je lange duurloop of wedstrijd';
-  if (has(to - 1, long)) return '⚠ dag na je lange duurloop of wedstrijd';
-  if (has(to + 2, long)) return '⚠ minder dan 48 u voor je lange duurloop';
-  if (has(to + 1, x => x.id === 'do-terug' && /sweet/.test(x.title))) return '✓ kan · rij de sweet spot de dag erna op gevoel';
-  if (has(to + 1, x => x.id === 'di-iv' && x.title.startsWith('Interval'))) return '⚠ dag voor je intervallen';
-  return '✓ goede dag';
-}
+const Schema = Schemalogica.maak(() => ({ settings, logs, moves, swaps, aanpassingen: adjustments, profiel }));
+const { mainRace, watts, context, weekPlan, sessionFor, moveAdvice, swapSport, canSwap, isHome, isSick, longRun, bikeSpeed, rideDur, rideKm } = Schema;
 const colorOf = s => s.race ? 'var(--race)' : SPORT[s.sport].c;
 
 function cardHtml(s, date, lg) {
@@ -1196,7 +525,16 @@ function cardHtml(s, date, lg) {
   </div>`;
 }
 
-function render() { tab === 'kracht' ? renderLifts() : tab === 'historie' ? renderHist() : renderWeek() }
+function render() {
+  // Zonder profiel (nieuw apparaat) is er geen schema: eerst de Gist koppelen
+  if (!profiel && tab === 'week') {
+    $('#wk').textContent = 'Trainingsweek';
+    $('#phaseDesc').textContent = gist.id ? 'Schema ophalen uit je Gist…' : 'Koppel je Gist (⚙ Instellingen), dan wordt je schema opgehaald.';
+    for (const id of ['#season', '#badges', '#coach', '#stats', '#week', '#up', '#upTitle', '#zones']) $(id).innerHTML = '';
+    return;
+  }
+  tab === 'kracht' ? renderLifts() : tab === 'historie' ? renderHist() : renderWeek()
+}
 
 // Coach-feedback: op een week zelf, en als terugblik bovenaan de week erna
 const coachOpen = new Set(); // handmatig geopende kaarten blijven open bij een nieuwe render; standaard zijn ze dicht
@@ -1307,6 +645,7 @@ function renderSeason() {
 }
 
 function renderZones() {
+  const P = profiel.tempos;
   const z = [['Z1 herstel', 0, 55], ['Z2 duur', 56, 75], ['Z3 tempo', 76, 87], ['Sweet spot', 88, 94], ['Z4 drempel', 95, 105], ['Z5 VO2max', 106, 120]];
   const f = +settings.ftp;
   $('#zones').innerHTML = `
@@ -1358,7 +697,7 @@ function openSession(date, id) {
         ${s.sport === 'bike' ? `<label>Gem./NP (W)<input type="number" min="0" id="fPow" value="${esc(lg.power)}"></label>` : ''}
         ${hasDist ? `<label>Gem. hartslag<input type="number" min="0" id="fHr" value="${esc(lg.hr)}"></label>` : ''}
       </div>
-      <label>Feedback / notities<textarea id="fNotes" placeholder="${s.race ? 'Eindtijd, splits, hoe voelde het, wat neem je mee naar Berlijn?' : 'Hoe ging het? Benen, slaap, pijntjes, wat zou je aanpassen?'}">${esc(lg.notes)}</textarea></label>
+      <label>Feedback / notities<textarea id="fNotes" placeholder="${s.race ? 'Eindtijd, splits, hoe voelde het, wat neem je mee naar je hoofddoel?' : 'Hoe ging het? Benen, slaap, pijntjes, wat zou je aanpassen?'}">${esc(lg.notes)}</textarea></label>
       <div class="actions">
         <div>${existing ? '<button type="button" id="fClear">Log wissen</button> ' : ''}${s.swappedFrom ? `<button type="button" id="fSwap">↺ Terug naar ${s.swappedFrom === 'bike' ? 'fietsen' : 'lopen'}</button> ` : canSwap(s) ? `<button type="button" id="fSwap">⇄ ${s.sport === 'bike' ? 'Lopen' : 'Fietsen'} in plaats hiervan</button> ` : ''}${s.sport === 'strength' ? '<button type="button" id="fLift">🏋️ Gewichten loggen</button>' : ''}</div>
         <div><button type="button" id="fCancel">Sluiten</button> <button type="button" class="primary" id="fSave">Opslaan</button></div>
@@ -1786,7 +1125,7 @@ function histLine(el, pts, color, fmt) {
   el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
 }
 
-const P20_EXCLUDE = ['2022-03-29 15:36'];
+const p20Uit = () => (profiel && profiel.p20Uitsluiten) || [];
 function histPRs(acts) {
   const runs = acts.filter(a => a.sport === 'run' && a.km >= 1 && a.min && a.pace && a.pace > 2.5 && a.pace < 9); // pace < 2:30/km = GPS-fout
   const bikes = acts.filter(a => a.sport === 'bike');
@@ -1811,7 +1150,7 @@ function histPRs(acts) {
     const lt = bikes.filter(a => a.min).reduce((m, a) => a.min > m.min ? a : m);
     prs.push({ g: 'bike', t: 'Langste rit (tijd)', big: hDur(lt.min), sub: `${hn(lt.km, 0)} km`, date: lt.date });
     // > 450 W = vermogensmeter-spike; de rit van 29-03-2022 (388 W bij 32,7 km/u, niet te verifiëren) is op verzoek van de user uitgesloten
-    const ok = bikes.filter(a => a.p20 && a.p20 < 450 && !P20_EXCLUDE.includes(a.datum));
+    const ok = bikes.filter(a => a.p20 && a.p20 < 450 && !p20Uit().includes(a.datum));
     if (ok.length) {
       const b = ok.reduce((m, a) => a.p20 > m.p20 ? a : m);
       prs.push({ g: 'bike', t: 'Beste 20 min vermogen', big: b.p20 + ' W', sub: `${hn(b.km, 0)} km · ${b.date.getFullYear()}`, date: b.date });

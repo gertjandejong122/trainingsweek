@@ -2,7 +2,7 @@
 // profiel. Eén bron voor dashboard, app en scripts. Hier horen geen persoonlijke gegevens: die staan in het profiel.
 // Werkt als gewoon script (dashboard, browser) en als module-import (Worker, tests): zet alles op globalThis.Schemalogica.
 (function (doel) {
-  const VERSIE = '2026-11-30'; // ophogen bij elke wijziging in dit bestand (en in de ?v= van het dashboard); de app waarschuwt als ze achterloopt
+  const VERSIE = '2026-11-30b'; // ophogen bij elke wijziging in dit bestand (en in de ?v= van het dashboard); de app waarschuwt als ze achterloopt
   const DAYS = ['Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag', 'Zondag'];
 
     function monday(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x }
@@ -528,7 +528,7 @@
       return '✓ goede dag';
     }
 
-    // Weken in de vorm van appschema.json: vorige week + 8 weken vooruit
+    // Weken met sessies: standaard de vorige week + 8 weken vooruit
     function weken(vandaag, van = -1, aantal = 9) {
       const mon = monday(vandaag);
       return Array.from({ length: aantal }, (_, k) => {
@@ -543,20 +543,14 @@
     return { mainRace: open(mainRace), watts: open(watts), context: open(context), weekPlan: open(weekPlan), sessionFor: open(sessionFor), moveAdvice: open(moveAdvice), swapSport: open(swapSport), canSwap: open(canSwap), isHome: open(isHome), isSick: open(isSick), longRun: open(longRun), bikeSpeed: open(bikeSpeed), rideDur: open(rideDur), rideKm: open(rideKm), weken: open(weken) };
   }
 
-  // Schema voor de app: zelf uitgerekend uit de Gist-bestanden. Lukt dat niet (profiel ontbreekt of fout),
-  // dan geldt de export van de Mac. antwoord = { schema (export), data, profiel, aanpassingen }
-  function bereken(antwoord, nu = new Date(), van = -1, aantal = 9) {
-    const { schema: uitExport, data, profiel, aanpassingen } = antwoord;
-    const reserve = reden => ({ ...uitExport, zelfBerekend: false, reden });
-    if (!profiel || !data || !data.settings) return reserve(null);
-    try {
-      const s = maak(() => ({ ...data, aanpassingen, profiel }));
-      // Kalenderdatum in Nederland (de Worker draait in UTC)
-      const vandaag = parseYmd(nu.toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' }));
-      return { v: 1, generated: nu.toISOString(), zelfBerekend: true, logicaVerouderd: ((uitExport || {}).logica || '') > VERSIE, weeks: s.weken(vandaag, van, aantal) };
-    } catch (e) {
-      return reserve(e.message);
-    }
+  // Schema voor de app, uitgerekend uit de Gist-bestanden. antwoord = { data, profiel, aanpassingen }
+  // Gooit een fout als dat niet kan; er is bewust geen terugval op een oud schema.
+  function bereken({ data, profiel, aanpassingen }, nu = new Date(), van = -1, aantal = 9) {
+    if (!data || !data.settings) throw new Error('Geen instellingen in de trainingsdata');
+    const s = maak(() => ({ ...data, aanpassingen, profiel }));
+    // Kalenderdatum in Nederland (de Worker draait in UTC)
+    const vandaag = parseYmd(nu.toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' }));
+    return { v: 1, generated: nu.toISOString(), logicaVerouderd: (data.logicaVersie || '') > VERSIE, weeks: s.weken(vandaag, van, aantal) };
   }
 
   doel.Schemalogica = { VERSIE, bereken, DAYS, monday, addDays, ymd, parseYmd, weeksBetween, weekday, isoWeek, maak };

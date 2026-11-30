@@ -490,7 +490,7 @@ async function gh(path, opts = {}) {
   return r.json();
 }
 // Versie van dit dashboardbestand. Ophogen bij elke wijziging, zodat andere apparaten zien dat ze moeten bijwerken.
-const APP_VERSION = '2026-11-29a';
+const APP_VERSION = '2026-11-30a';
 const KNOWN_KEYS = ['app', 'version', 'appVersion', 'settings', 'logs', 'lifts', 'moves', 'swaps'];
 let remoteExtra = {}, remoteVersion = '';
 // Onderdelen die een nieuwere versie toevoegde, blijven behouden bij het terugschrijven
@@ -502,6 +502,9 @@ let coach = load(LS_COACH, {}); // maandag 'YYYY-MM-DD' → { written, summary, 
 // Starttijden uit de iCloud-agenda (agenda_sync.sh schrijft agendatijden.json); het dashboard leest ze alleen
 const TIMES_FILE = 'agendatijden.json', LS_TIMES = 'tw_times';
 let agendaTimes = load(LS_TIMES, {}); // { updated, times: { 'YYYY-MM-DD|sessieId': 'HH:mm' } }
+// Aanpassingen van de coach (schema_aanpassen.sh schrijft coachaanpassingen.json); het dashboard leest ze alleen
+const ADJ_FILE = 'coachaanpassingen.json', LS_ADJ = 'tw_aanpassingen';
+let adjustments = load(LS_ADJ, {}); // { v, items: { 'oorspronkelijkeDatum|sessieId': { sport, sportSaved, voor, duur, km, titel, samenvatting, details[], vervallen, naar, naarSaved, reden, saved } } }
 const fileText = async f => f.truncated ? (await fetch(f.raw_url, { cache: 'no-store' })).text() : f.content;
 async function readGist() {
   const files = (await gh('/gists/' + gist.id)).files;
@@ -517,6 +520,11 @@ async function readGist() {
       if (JSON.stringify(t.times) !== JSON.stringify(agendaTimes.times)) { agendaTimes = t; localStorage.setItem(LS_TIMES, JSON.stringify(agendaTimes)); render() }
     } catch (e) { console.error('agendatijden onleesbaar', e) }
   }
+  // Bestand ontbreekt = geen aanpassingen; onleesbaar = vorige versie houden
+  try {
+    const a = files[ADJ_FILE] ? JSON.parse(await fileText(files[ADJ_FILE])) : {};
+    if (JSON.stringify(a) !== JSON.stringify(adjustments)) { adjustments = a; localStorage.setItem(LS_ADJ, JSON.stringify(adjustments)); render() }
+  } catch (e) { console.error('coachaanpassingen onleesbaar', e) }
   const f = files[GIST_FILE];
   if (!f) return null;
   const txt = await fileText(f);
@@ -1023,7 +1031,48 @@ function plan(c) {
 // Losse, eenmalig toegevoegde trainingen (op datum)
 const EXTRA_RUNS = { '2026-11-29': { id: 'extra-run', title: 'Rustige duurloop · 14 km', dur: 70 } };
 
-// Weekschema inclusief zelf gewisselde sport en verplaatste sessies (binnen dezelfde week)
+// ---- Aanpassingen van de coach ----
+// Sleutel = oorspronkelijke datum + sessie-id, net als bij swaps en moves. Bij sport en dag wint de nieuwste keuze
+// (eigen wissel/verplaatsing of die van de coach). `voor` = de sport waarvoor duur en teksten bedoeld zijn:
+// wissel je daarna zelf terug, dan vervallen die. Gelogde sessies worden nooit verwijderd.
+const adjustFor = key => (adjustments.items || {})[key];
+function adjustEdit(s, a) {
+  const r = { ...s };
+  // Duur en afstand schalen met elkaar mee, tenzij beide zijn opgegeven
+  const dur = a.duur || (a.km && s.km ? Math.round(s.dur * a.km / s.km) : s.dur);
+  const km = a.km || (s.km && dur !== s.dur ? (s.sport === 'run' ? halfKm(s.km * dur / s.dur) : Math.round(s.km * dur / s.dur)) : s.km);
+  if (dur !== s.dur || km !== s.km) {
+    const fix = t => {
+      let u = String(t).replaceAll(`${s.dur} min`, `${dur} min`);
+      if (s.km) u = u.replace(new RegExp(`(?<![\\d.,×] ?)${String(s.km).replace('.', '[.,]')} km`, 'g'), `${km} km`);
+      return u;
+    };
+    Object.assign(r, { dur, km, blokken: null, title: fix(s.title), summary: fix(s.summary || ''), details: (s.details || []).map(fix) });
+  }
+  if (a.titel) r.title = a.titel;
+  if (a.samenvatting) Object.assign(r, { summary: a.samenvatting, blokken: null });
+  if (a.details) Object.assign(r, { details: a.details, blokken: null });
+  return r;
+}
+function adjustSession(s, key, logged) {
+  const a = adjustFor(key), own = swaps[key];
+  if (a && a.vervallen && !logged) return null;
+  let sport = own && own.sport;
+  if (a && a.sport && (!own || (a.sportSaved || '') > (own.saved || ''))) sport = a.sport;
+  const base = s.sport;
+  let r = a && a.voor === base ? adjustEdit(s, a) : s;
+  if (sport && sport !== r.sport && canSwap(r)) r = swapSport(r);
+  if (a && a.voor !== base && a.voor === r.sport) r = adjustEdit(r, a);
+  if (a && !a.vervallen && (a.voor === base || a.voor === r.sport || a.naar)) r = { ...r, coached: true, details: a.reden ? [`🧑‍🏫 Aangepast door de coach: ${a.reden}`, ...(r.details || [])] : r.details };
+  return r;
+}
+function moveFor(key) {
+  const own = moves[key], a = adjustFor(key);
+  if (a && a.naar && (!own || (a.naarSaved || '') > (own.saved || ''))) return { to: a.naar };
+  return own;
+}
+
+// Weekschema inclusief coach-aanpassingen, zelf gewisselde sport en verplaatste sessies (binnen dezelfde week)
 function weekPlan(mon) {
   const w = plan(context(mon));
   for (let i = 0; i < 7; i++) {
@@ -1032,9 +1081,15 @@ function weekPlan(mon) {
   }
   for (let i = 0; i < 7; i++) {
     const orig = ymd(addDays(mon, i));
-    w[i] = w[i].map(s => { const sw = swaps[orig + '|' + s.id]; return sw && sw.sport && sw.sport !== s.sport && canSwap(s) ? swapSport(s) : s });
-    for (const s of [...w[i]]) {
-      const mv = moves[orig + '|' + s.id];
+    // Alleen sessies van deze dag zelf; wat al hierheen verplaatst is, is al verwerkt
+    w[i] = w[i].map(s => {
+      if (s.movedFrom) return s;
+      const key = orig + '|' + s.id, mv = moveFor(key);
+      const day = mv && !mv.deleted ? mv.to : orig, l = getLog(day + '|' + s.id);
+      return adjustSession(s, key, !!(l && l.status !== 'skipped'));
+    }).filter(Boolean);
+    for (const s of w[i].filter(x => !x.movedFrom)) {
+      const mv = moveFor(orig + '|' + s.id);
       if (!mv || mv.deleted || mv.to === orig) continue;
       const to = weekday(mv.to);
       if (+monday(parseYmd(mv.to)) !== +mon) continue;
@@ -1136,7 +1191,7 @@ function cardHtml(s, date, lg) {
   return `<div class="card ${st ? 'is' + st : ''}${s.race ? ' race' : ''}" style="--c:${colorOf(s)}" data-date="${date}" data-id="${s.id}">
     <div class="t"><span>${esc(s.title)}</span><span class="dur">${s.dur} min</span></div>
     <div class="s">${esc(s.summary)}</div>
-    <div class="meta">${tm ? `<span class="chip">🕒 ${esc(tm)}</span>` : ''}${s.optional ? '<span class="chip">optioneel</span>' : ''}${s.movedFrom ? `<span class="chip">↷ van ${DAYS[weekday(s.movedFrom)].slice(0, 2).toLowerCase()}</span>` : ''}${s.swappedFrom ? `<span class="chip">⇄ was ${s.swappedFrom === 'bike' ? 'fietsen' : 'lopen'}</span>` : ''}${st ? `<span class="chip ${st}">${STATUS[st]}</span>` : ''}${lg && lg.rpe ? `<span class="chip">RPE ${lg.rpe}</span>` : ''}${lg && lg.feel ? `<span class="chip">${FEEL[lg.feel]}</span>` : ''}</div>
+    <div class="meta">${tm ? `<span class="chip">🕒 ${esc(tm)}</span>` : ''}${s.optional ? '<span class="chip">optioneel</span>' : ''}${s.movedFrom ? `<span class="chip">↷ van ${DAYS[weekday(s.movedFrom)].slice(0, 2).toLowerCase()}</span>` : ''}${s.coached ? '<span class="chip">🧑‍🏫 aangepast</span>' : ''}${s.swappedFrom ? `<span class="chip">⇄ was ${s.swappedFrom === 'bike' ? 'fietsen' : 'lopen'}</span>` : ''}${st ? `<span class="chip ${st}">${STATUS[st]}</span>` : ''}${lg && lg.rpe ? `<span class="chip">RPE ${lg.rpe}</span>` : ''}${lg && lg.feel ? `<span class="chip">${FEEL[lg.feel]}</span>` : ''}</div>
     ${lg && lg.notes ? `<div class="note">“${esc(lg.notes)}”</div>` : ''}
   </div>`;
 }

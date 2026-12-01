@@ -2,7 +2,7 @@
 // profiel. Eén bron voor dashboard, app en scripts. Hier horen geen persoonlijke gegevens: die staan in het profiel.
 // Werkt als gewoon script (dashboard, browser) en als module-import (Worker, tests): zet alles op globalThis.Schemalogica.
 (function (doel) {
-  const VERSIE = '2026-11-30b'; // ophogen bij elke wijziging in dit bestand (en in de ?v= van het dashboard); de app waarschuwt als ze achterloopt
+  const VERSIE = '2026-12-01a'; // ophogen bij elke wijziging in dit bestand (en in de ?v= van het dashboard); de app waarschuwt als ze achterloopt
   const DAYS = ['Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag', 'Zondag'];
 
     function monday(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x }
@@ -543,15 +543,25 @@
     return { mainRace: open(mainRace), watts: open(watts), context: open(context), weekPlan: open(weekPlan), sessionFor: open(sessionFor), moveAdvice: open(moveAdvice), swapSport: open(swapSport), canSwap: open(canSwap), isHome: open(isHome), isSick: open(isSick), longRun: open(longRun), bikeSpeed: open(bikeSpeed), rideDur: open(rideDur), rideKm: open(rideKm), weken: open(weken) };
   }
 
+  // Nederlandse tijd zonder de tijdzonefunctie: die kost bij het eerste gebruik meer rekentijd dan het hele schema.
+  // Zomertijd van de laatste zondag van maart tot de laatste zondag van oktober, telkens 01:00 UTC.
+  function nlTijd(moment) {
+    const nu = new Date(moment);
+    const grens = (maand) => { const d = new Date(Date.UTC(nu.getUTCFullYear(), maand + 1, 0, 1)); d.setUTCDate(d.getUTCDate() - d.getUTCDay()); return d };
+    const uren = nu >= grens(2) && nu < grens(9) ? 2 : 1;
+    return new Date(nu.getTime() + uren * 36e5).toISOString().slice(0, 16);
+  }
+  const datumNL = (moment) => nlTijd(moment).slice(0, 10);
+
   // Schema voor de app, uitgerekend uit de Gist-bestanden. antwoord = { data, profiel, aanpassingen }
   // Gooit een fout als dat niet kan; er is bewust geen terugval op een oud schema.
   function bereken({ data, profiel, aanpassingen }, nu = new Date(), van = -1, aantal = 9) {
     if (!data || !data.settings) throw new Error('Geen instellingen in de trainingsdata');
     const s = maak(() => ({ ...data, aanpassingen, profiel }));
     // Kalenderdatum in Nederland (de Worker draait in UTC)
-    const vandaag = parseYmd(nu.toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' }));
+    const vandaag = parseYmd(datumNL(nu));
     return { v: 1, generated: nu.toISOString(), logicaVerouderd: (data.logicaVersie || '') > VERSIE, weeks: s.weken(vandaag, van, aantal) };
   }
 
-  doel.Schemalogica = { VERSIE, bereken, DAYS, monday, addDays, ymd, parseYmd, weeksBetween, weekday, isoWeek, maak };
+  doel.Schemalogica = { VERSIE, nlTijd, datumNL, bereken, DAYS, monday, addDays, ymd, parseYmd, weeksBetween, weekday, isoWeek, maak };
 })(globalThis);

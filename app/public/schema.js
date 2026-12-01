@@ -2,7 +2,7 @@
 // profiel. Eén bron voor dashboard, app en scripts. Hier horen geen persoonlijke gegevens: die staan in het profiel.
 // Werkt als gewoon script (dashboard, browser) en als module-import (Worker, tests): zet alles op globalThis.Schemalogica.
 (function (doel) {
-  const VERSIE = '2026-12-01a'; // ophogen bij elke wijziging in dit bestand (en in de ?v= van het dashboard); de app waarschuwt als ze achterloopt
+  const VERSIE = '2026-12-01b'; // ophogen bij elke wijziging in dit bestand (en in de ?v= van het dashboard); de app waarschuwt als ze achterloopt
   const DAYS = ['Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag', 'Zondag'];
 
     function monday(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x }
@@ -109,7 +109,8 @@
 
     function mobility(id, title = 'Mobiliteit', dur = 10) {
       const m = F.teksten.mobiliteit;
-      return { id, sport: 'mobility', title, dur, summary: m.samenvatting, details: [...m.details, dur > 10 ? m.lang : null].filter(Boolean) };
+      return { id, sport: 'mobility', title, dur, summary: m.samenvatting, details: [...m.details, dur > 10 ? m.lang : null].filter(Boolean),
+        stappen: m.stappen ? [...m.stappen, dur > 10 ? m.langStap : null].filter(Boolean) : null };
     }
     function commute(id, title, easy, extra = []) {
       const [lo, hi, z] = easy ? [55, 70, 'Z1–Z2'] : [65, 75, 'Z2'];
@@ -397,7 +398,7 @@
       }
       if (a.titel) r.title = a.titel;
       if (a.samenvatting) Object.assign(r, { summary: a.samenvatting, blokken: null });
-      if (a.details) Object.assign(r, { details: a.details, blokken: null });
+      if (a.details) Object.assign(r, { details: a.details, blokken: null, stappen: null, tips: null }); // eigen tekst van de coach: oude stappen kloppen niet meer
       return r;
     }
     function adjustSession(s, key, logged) {
@@ -482,7 +483,7 @@
           if (s.sport === 'bike') return { ...s, blokken: null, title: s.title.replace(/sweet spot.*|FTP-test.*|VO2.*|drempel.*/i, '') + 'rustig (na ziekte)', summary: `${s.km} km · Z1–Z2 55–70% FTP${watts(55, 70)}`,
             details: [`Terugkeerdag ${n} na ziekte: geen blokken, alles in Z1–Z2.`, 'Wind tegen of je voelt je slap? Dan liever met de auto of de trein.', SICK_RULE] };
         }
-        if (n <= 2 && s.sport === 'strength') return { ...s, title: s.title + ' (licht)', summary: s.summary.replace(/^\d rondes/, '2 rondes').replace(/plyometrie \+ /, ''), details: [`Terugkeerdag ${n} na ziekte: 2 rondes in plaats van 3, geen plyometrie, nergens tot falen. Voel je je slap? Overslaan.`, ...s.details] };
+        if (n <= 2 && s.sport === 'strength') return { ...s, title: s.title + ' (licht)', summary: s.summary.replace(/^\d rondes/, '2 rondes').replace(/plyometrie \+ /, ''), stappen: s.stappen && s.stappen.filter(x => !x.plyo).map(x => ({ ...x, sets: Math.min(x.sets, 2) })), details: [`Terugkeerdag ${n} na ziekte: 2 rondes in plaats van 3, geen plyometrie, nergens tot falen. Voel je je slap? Overslaan.`, ...s.details] };
         if (n <= 2 && s.sport === 'run') return { ...s, summary: s.summary.replace(/ \+ 6 × 20 s strides/, ''), details: [`Terugkeerdag ${n} na ziekte: rustig houden, strides overslaan. Hartslag ligt de eerste dagen vaak 5–10 slagen hoger.`, ...s.details] };
         if (isHard(s)) return { ...s, details: [`${n} dagen na ziekte: doe de intensieve delen alleen als je minstens 48 u klachtenvrij bent en de rustige lopen normaal voelden (hartslag niet verhoogd). Twijfel? Dan rustig, zonder tempo.`, ...s.details] };
         return s;
@@ -534,7 +535,7 @@
       return Array.from({ length: aantal }, (_, k) => {
         const m = addDays(mon, 7 * (van + k)), c = context(m), w = weekPlan(m);
         return { week: ymd(m), isoWeek: isoWeek(m), phase: c.phase, blockWeek: c.bw, deload: !!c.deload, weeksToMarathon: c.wtr,
-          days: w.map((s, i) => ({ date: ymd(addDays(m, i)), day: DAYS[i], sessions: s.map(x => ({ id: x.id, sport: x.sport, title: x.title, summary: x.summary || '', details: x.details || [], plannedMin: x.dur || null, plannedKm: x.km || null, optional: !!x.optional, movedFrom: x.movedFrom || null, blokken: x.blokken || null })) })) };
+          days: w.map((s, i) => ({ date: ymd(addDays(m, i)), day: DAYS[i], sessions: s.map(x => ({ id: x.id, sport: x.sport, title: x.title, summary: x.summary || '', details: x.details || [], plannedMin: x.dur || null, plannedKm: x.km || null, optional: !!x.optional, movedFrom: x.movedFrom || null, blokken: x.blokken || null, stappen: x.stappen || null, tips: x.tips || null })) })) };
       });
     }
 

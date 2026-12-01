@@ -309,7 +309,7 @@ textarea{min-height:80px;resize:vertical}
   </div>
 </div></dialog>
 
-<script src="app/public/schema.js?v=2026-12-01a"></script>
+<script src="app/public/schema.js?v=2026-12-01b"></script>
 <script>
 const LS_LOGS = 'tw_logs', LS_SET = 'tw_settings', LS_LIFTS = 'tw_lifts', LS_MOVES = 'tw_moves', LS_SWAPS = 'tw_swaps';
 const SPORT = {
@@ -379,7 +379,7 @@ async function gh(path, opts = {}) {
   return r.json();
 }
 // Versie van dit dashboardbestand. Ophogen bij elke wijziging, zodat andere apparaten zien dat ze moeten bijwerken.
-const APP_VERSION = '2026-12-01a';
+const APP_VERSION = '2026-12-01b';
 const KNOWN_KEYS = ['app', 'version', 'appVersion', 'logicaVersie', 'settings', 'logs', 'lifts', 'moves', 'swaps'];
 let remoteExtra = {}, remoteVersion = '', remoteLogica = '';
 // Onderdelen die een nieuwere versie toevoegde, blijven behouden bij het terugschrijven

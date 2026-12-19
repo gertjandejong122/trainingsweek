@@ -2,7 +2,7 @@
 // profiel. Eén bron voor dashboard, app en scripts. Hier horen geen persoonlijke gegevens: die staan in het profiel.
 // Werkt als gewoon script (dashboard, browser) en als module-import (Worker, tests): zet alles op globalThis.Schemalogica.
 (function (doel) {
-  const VERSIE = '2026-12-01b'; // ophogen bij elke wijziging in dit bestand (en in de ?v= van het dashboard); de app waarschuwt als ze achterloopt
+  const VERSIE = '2026-12-19a'; // ophogen bij elke wijziging in dit bestand (en in de ?v= van het dashboard); de app waarschuwt als ze achterloopt
   const DAYS = ['Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag', 'Zondag'];
 
     function monday(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x }
@@ -24,7 +24,12 @@
       const b = bron();
       F = b.profiel;
       if (!F || !F.tempos || !F.kracht) throw new Error('Geen schemaprofiel');
-      settings = b.settings || {}; logs = b.logs || {}; moves = b.moves || {}; swaps = b.swaps || {}; adjustments = b.aanpassingen || {};
+      settings = b.settings || {};
+      // Het profiel kan wedstrijden en fasedata vastleggen; die winnen dan van de instellingen (zonder klikken in Instellingen)
+      const vast = F.plan || {};
+      if ((vast.wedstrijden || []).length) settings = { ...settings, races: vast.wedstrijden };
+      for (const k of ['drempelStart', 'snelheidStart']) if (vast[k]) settings = { ...settings, [k]: vast[k] };
+      logs = b.logs || {}; moves = b.moves || {}; swaps = b.swaps || {}; adjustments = b.aanpassingen || {};
       P = F.tempos;
       PACE = { I: ['I-tempo', P.i], T: ['T-tempo', P.t], R: ['R-tempo', P.r], M: ['M-tempo', P.m] };
     }
@@ -399,6 +404,7 @@
       if (a.titel) r.title = a.titel;
       if (a.samenvatting) Object.assign(r, { summary: a.samenvatting, blokken: null });
       if (a.details) Object.assign(r, { details: a.details, blokken: null, stappen: null, tips: null }); // eigen tekst van de coach: oude stappen kloppen niet meer
+      if (Array.isArray(a.blokken) && a.blokken.length) r.blokken = a.blokken; // eigen blokken van de coach: Garmin-workout en loopband volgen die
       return r;
     }
     function adjustSession(s, key, logged) {

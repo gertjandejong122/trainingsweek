@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Trainingsweek · Op weg naar Berlijn</title>
+<title>Trainingsweek</title>
 <style>
 :root{
   --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a; --text:#e8eaf0; --muted:#9aa1b2;
@@ -309,7 +309,7 @@ textarea{min-height:80px;resize:vertical}
   </div>
 </div></dialog>
 
-<script src="app/public/schema.js?v=2026-12-01b"></script>
+<script src="app/public/schema.js?v=2026-12-19a"></script>
 <script>
 const LS_LOGS = 'tw_logs', LS_SET = 'tw_settings', LS_LIFTS = 'tw_lifts', LS_MOVES = 'tw_moves', LS_SWAPS = 'tw_swaps';
 const SPORT = {
@@ -338,6 +338,10 @@ try { profiel = JSON.parse(localStorage.getItem(LS_PROFIEL)) } catch { }
 function migrateSettings() {
   if (profiel && !(settings.exercises || []).length) { settings.exercises = profiel.oefeningen; settings.exV = profiel.oefeningenVersie }
   settings.exercises = settings.exercises || [];
+  // Vastgelegd in het profiel (zie schema.js): ook hier tonen, zodat Instellingen en badges kloppen
+  const vast = (profiel && profiel.plan) || {};
+  if ((vast.wedstrijden || []).length) settings.races = vast.wedstrijden;
+  for (const k of ['drempelStart', 'snelheidStart']) if (vast[k]) settings[k] = vast[k];
 }
 
 const $ = s => document.querySelector(s);
@@ -379,7 +383,7 @@ async function gh(path, opts = {}) {
   return r.json();
 }
 // Versie van dit dashboardbestand. Ophogen bij elke wijziging, zodat andere apparaten zien dat ze moeten bijwerken.
-const APP_VERSION = '2026-12-01b';
+const APP_VERSION = '2026-12-19a';
 const KNOWN_KEYS = ['app', 'version', 'appVersion', 'logicaVersie', 'settings', 'logs', 'lifts', 'moves', 'swaps'];
 let remoteExtra = {}, remoteVersion = '', remoteLogica = '';
 // Onderdelen die een nieuwere versie toevoegde, blijven behouden bij het terugschrijven
@@ -1180,7 +1184,7 @@ function histInsights(acts, last) {
     const f = hAdd(hMonday(mar.date), -7 * 18), t = hMonday(mar.date);
     const wk = []; for (let i = 0; i < 18; i++) wk.push(sumKm(runs, hAdd(f, i * 7), hAdd(f, i * 7 + 7)));
     const long = runs.filter(a => a.date >= f && a.date < mar.date && a.km >= 30).length;
-    out.push(['🏁', 'Opbouw laatste marathon (' + hDate(mar.date) + ')', `18 weken ervoor gemiddeld ${hn(wk.reduce((a, b) => a + b, 0) / 18, 0)} km/week; eerste 12 weken ${hn(wk.slice(0, 12).reduce((a, b) => a + b, 0) / 12, 0)} km/week, laatste 6 ${hn(wk.slice(12).reduce((a, b) => a + b, 0) / 6, 0)} km/week. Lopen van 30+ km in dit blok: ${long}. Een late piek zonder taper en met zo weinig lange lopen is het patroon om te vermijden voor Berlijn. Je liep toch ${hDur(mar.min)} (${hPace(mar.pace)}/km).`]);
+    out.push(['🏁', 'Opbouw laatste marathon (' + hDate(mar.date) + ')', `18 weken ervoor gemiddeld ${hn(wk.reduce((a, b) => a + b, 0) / 18, 0)} km/week; eerste 12 weken ${hn(wk.slice(0, 12).reduce((a, b) => a + b, 0) / 12, 0)} km/week, laatste 6 ${hn(wk.slice(12).reduce((a, b) => a + b, 0) / 6, 0)} km/week. Lopen van 30+ km in dit blok: ${long}. Een late piek zonder taper en met zo weinig lange lopen is het patroon om te vermijden voor je volgende marathon. Je liep toch ${hDur(mar.min)} (${hPace(mar.pace)}/km).`]);
   }
   // Aerobe efficiëntie: HS bij rustig loopdempo 4:40–5:00
   const eff = []; for (let y = last.getFullYear() - 5; y <= last.getFullYear(); y++) {
